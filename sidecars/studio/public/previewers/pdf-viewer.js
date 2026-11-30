@@ -8,6 +8,32 @@
     return f(url, options);
   }
 
+  async function createHttpError(resp, prefix) {
+    let detail = '';
+    let payload = null;
+    try {
+      const raw = (await resp.text()).trim();
+      if (raw.startsWith('{')) {
+        payload = JSON.parse(raw);
+        if (typeof payload?.error === 'string' && payload.error.trim()) {
+          detail = payload.error.trim();
+        }
+      } else if (raw && raw.length <= 300) {
+        detail = raw;
+      }
+    } catch {}
+    const err = new Error(
+      detail ? `${prefix}: HTTP ${resp.status} (${detail})` : `${prefix}: HTTP ${resp.status}`
+    );
+    err.status = resp.status;
+    if (payload?.code) err.code = payload.code;
+    if (typeof payload?.canRequestExternalPreview === 'boolean') {
+      err.canRequestExternalPreview = payload.canRequestExternalPreview;
+    }
+    if (detail) err.serverError = detail;
+    return err;
+  }
+
   function getPdfJs() {
     const lib = global.pdfjsLib;
     if (!lib) {
@@ -96,9 +122,7 @@
       destroy();
       return { getState: () => ({}), destroy };
     }
-    if (!resp.ok) {
-      throw new Error(`加载 PDF 失败: HTTP ${resp.status}`);
-    }
+    if (!resp.ok) throw await createHttpError(resp, '加载 PDF 失败');
     const pdfBuffer = await resp.arrayBuffer();
     if (checkDead()) {
       destroy();

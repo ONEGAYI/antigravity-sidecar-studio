@@ -82,6 +82,7 @@
     activeController: null,
     activeCleanup: null,
     previewOpenSeq: 0,
+    previewStatSeq: null,
     statPollInFlight: false,
     localOpenInFlight: false,
     pollTimers: [],
@@ -395,6 +396,32 @@
     return res.json();
   }
 
+  async function createHttpError(resp, prefix) {
+    let detail = '';
+    let payload = null;
+    try {
+      const raw = (await resp.text()).trim();
+      if (raw.startsWith('{')) {
+        payload = JSON.parse(raw);
+        if (typeof payload?.error === 'string' && payload.error.trim()) {
+          detail = payload.error.trim();
+        }
+      } else if (raw && raw.length <= 300) {
+        detail = raw;
+      }
+    } catch {}
+    const err = new Error(
+      detail ? `${prefix}: HTTP ${resp.status} (${detail})` : `${prefix}: HTTP ${resp.status}`
+    );
+    err.status = resp.status;
+    if (payload?.code) err.code = payload.code;
+    if (typeof payload?.canRequestExternalPreview === 'boolean') {
+      err.canRequestExternalPreview = payload.canRequestExternalPreview;
+    }
+    if (detail) err.serverError = detail;
+    return err;
+  }
+
   // ---------- Appearance Preferences ----------
   let appearanceSave = Promise.resolve();
 
@@ -483,6 +510,7 @@
 
   global.WSModules = global.WSModules || {};
   global.WSModules.uint8ToBase64 = uint8ToBase64;
+  global.WSModules.parseDeepLinkFileParam = parseDeepLinkFileParam;
 
   function getFileIcon(item, opts = {}) {
     return renderFileSvg(item, opts);
@@ -910,7 +938,7 @@
   }
 
   async function openInLocalApp(file, triggerBtn = null) {
-    if (!file?.path) return false;
+    if (!file?.path || file.canOpenLocal === false) return false;
     if (state.localOpenInFlight) return false;
     state.localOpenInFlight = true;
     if (triggerBtn) triggerBtn.disabled = true;
@@ -944,7 +972,8 @@
       return false;
     } finally {
       state.localOpenInFlight = false;
-      if (triggerBtn) triggerBtn.disabled = false;
+      if (triggerBtn && triggerBtn !== $('previewOpenLocalBtn')) triggerBtn.disabled = false;
+      syncPreviewAccessUi(state.activeFile);
     }
   }
 
@@ -1013,6 +1042,40 @@
   }
 
   // ---------- Document Preview Engine ----------
+  function syncPreviewAccessUi(file) {
+    const accessBadge = $('previewAccessBadge');
+    if (accessBadge) {
+      const scope = file?.accessScope || '';
+      accessBadge.classList.remove('is-external');
+      if (scope === 'external-preview') {
+        accessBadge.textContent = '工作区外 · 只读';
+        accessBadge.title = '本次会话手动授权的工作区外只读预览（不支持保存或覆盖）';
+        accessBadge.classList.add('is-external');
+        accessBadge.classList.remove('is-hidden');
+      } else if (scope === 'cross-conv-brain') {
+        accessBadge.textContent = '跨对话 · 只读';
+        accessBadge.title = '来自其他对话产物目录的只读预览';
+        accessBadge.classList.remove('is-hidden');
+      } else if (scope === 'brain') {
+        accessBadge.textContent = '对话产物 · 只读';
+        accessBadge.title = '当前对话产物目录（只读预览，不支持直接覆盖保存）';
+        accessBadge.classList.remove('is-hidden');
+      } else {
+        accessBadge.textContent = '';
+        accessBadge.removeAttribute('title');
+        accessBadge.classList.add('is-hidden');
+      }
+    }
+    const openLocalBtn = $('previewOpenLocalBtn');
+    if (openLocalBtn) {
+      const blockedLocal = file?.canOpenLocal === false;
+      openLocalBtn.disabled = blockedLocal || state.localOpenInFlight;
+      openLocalBtn.title = blockedLocal
+        ? '当前文件处于跨对话或工作区外只读预览，不支持通过本机默认应用打开'
+        : '使用本机的默认应用打开';
+    }
+  }
+
   async function openFilePreview(file, { preserveState = false, skipDirtyCheck = false } = {}) {
     if (!file?.path) return;
 
@@ -1058,31 +1121,6 @@
     };
     state.activeCleanup = runCleanups;
 
-    if (!file.mtimeMs || !file.version) {
-      try {
-        const stData = await getJson(
-          `/api/file/stat?path=${encodeURIComponent(file.path)}&conversationId=${encodeURIComponent(
-            state.conversationId || ''
-          )}`
-        );
-        if (openSeq !== state.previewOpenSeq) {
-          runCleanups();
-          return;
-        }
-        if (stData?.success && stData.exists) {
-          file.mtimeMs = stData.mtimeMs;
-          file.size = stData.size;
-          file.version = stData.version || '';
-          upsertOpenTab(file);
-        }
-      } catch {
-        if (openSeq !== state.previewOpenSeq) {
-          runCleanups();
-          return;
-        }
-      }
-    }
-
     state.activeFile = file;
     state.activeFileSig =
       file.version || (file.mtimeMs ? `${Math.floor(file.mtimeMs)}:${file.size || 0}` : '');
@@ -1096,6 +1134,7 @@
     const badge = $('previewEngineBadge');
     badge.classList.add('is-hidden');
     badge.textContent = '';
+    syncPreviewAccessUi(file);
 
     const subtoolbar = $('previewSubtoolbar');
     subtoolbar.classList.add('is-hidden');
@@ -1112,6 +1151,67 @@
     // 切换文件后自动把当前激活标签滚动到可视区，避免标签过多时看不到当前项
     const activePill = $('producedList')?.querySelector('.ws-doc-pill.is-active');
     activePill?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+
+    if (!file.mtimeMs || !file.version || !file.accessScope || file.awaitingExternalAuth) {
+      const requestedRoots = state.roots;
+      state.previewStatSeq = openSeq;
+      try {
+        const statResp = await apiFetch(
+          `/api/file/stat?path=${encodeURIComponent(file.path)}&conversationId=${encodeURIComponent(
+            state.conversationId || ''
+          )}`,
+          { method: 'GET' }
+        );
+        if (openSeq !== state.previewOpenSeq) {
+          runCleanups();
+          return;
+        }
+        const statResult = statResp.ok ? await statResp.json() : await createHttpError(statResp, '读取文件失败');
+        if (openSeq !== state.previewOpenSeq) {
+          runCleanups();
+          return;
+        }
+        if (requestedRoots !== state.roots) {
+          runCleanups();
+          return openFilePreview(file, { skipDirtyCheck: true });
+        }
+        if (!statResp.ok) throw statResult;
+
+        const stData = statResult;
+        if (stData?.success && stData.exists === false) {
+          const missingErr = new Error('读取文件失败: HTTP 404 (File or directory not found)');
+          missingErr.status = 404;
+          throw missingErr;
+        }
+        if (stData?.success && stData.exists) {
+          file.mtimeMs = stData.mtimeMs;
+          file.size = stData.size;
+          file.version = stData.version || '';
+          file.accessScope = stData.accessScope || '';
+          file.canSave = stData.canSave;
+          file.canSaveAs = stData.canSaveAs;
+          file.canOpenLocal = stData.canOpenLocal;
+          file.awaitingExternalAuth = false;
+          state.activeFileSig =
+            file.version || (file.mtimeMs ? `${Math.floor(file.mtimeMs)}:${file.size || 0}` : '');
+          upsertOpenTab(file);
+          syncPreviewAccessUi(file);
+        }
+      } catch (statErr) {
+        runCleanups();
+        if (openSeq !== state.previewOpenSeq) return;
+        if (statErr?.status === 403 && statErr.code === 'OUTSIDE_WORKSPACE' && statErr.canRequestExternalPreview) {
+          file.awaitingExternalAuth = true;
+          file.canOpenLocal = false;
+          upsertOpenTab(file);
+          syncPreviewAccessUi(file);
+        }
+        renderPreviewErrorCard(stage, statErr, file);
+        return;
+      } finally {
+        if (state.previewStatSeq === openSeq) state.previewStatSeq = null;
+      }
+    }
 
     const saveFile = async ({
       content,
@@ -1255,8 +1355,8 @@
         }
         cleanups.push(fn);
       },
-      onSaveFile: saveFile,
-      onSaveAsFile: saveAsFile,
+      onSaveFile: file.canSave === false ? null : saveFile,
+      onSaveAsFile: file.canSaveAs === false ? null : saveAsFile,
       onSendToAgent: sendToAgent,
       onStatusBadge: (label) => {
         if (openSeq !== state.previewOpenSeq) return;
@@ -1386,8 +1486,83 @@
 
       card.appendChild(actions);
     } else {
-      title.textContent = '文档预览失败';
-      desc.textContent = msg;
+      const actions = document.createElement('div');
+      actions.className = 'ws-error-actions';
+
+      if (err?.status === 403 && err.code === 'OUTSIDE_WORKSPACE'
+        && err.canRequestExternalPreview === true && file?.path) {
+        title.textContent = '工作区外文件需要手动授权只读预览';
+        desc.textContent = '出于安全隔离，Sidecar Studio 默认仅自动读取当前工作区与对话产物目录内的文件。请核对下方完整路径，确认可信后再授权本次会话临时只读预览（不支持保存或覆盖）。';
+
+        const pathBox = document.createElement('div');
+        pathBox.className = 'ws-error-path-box';
+        pathBox.textContent = file.path;
+        card.appendChild(pathBox);
+
+        const openSeq = state.previewOpenSeq;
+        const confirmBtn = document.createElement('button');
+        confirmBtn.type = 'button';
+        confirmBtn.id = 'wsConfirmExternalPreviewBtn';
+        confirmBtn.className = 'ws-btn-primary ws-btn-xs';
+        confirmBtn.textContent = '仅本次会话只读预览';
+        confirmBtn.addEventListener('click', async () => {
+          if (confirmBtn.disabled || openSeq !== state.previewOpenSeq) return;
+          confirmBtn.disabled = true;
+          confirmBtn.textContent = '授权中...';
+
+          let grantData;
+          try {
+            const res = await apiFetch('/api/file/allow-preview', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ path: file.path }),
+            });
+            if (openSeq !== state.previewOpenSeq) return;
+            if (!res.ok) {
+              const grantErr = await createHttpError(res, '授权只读预览失败');
+              grantErr.canRequestExternalPreview = false;
+              throw grantErr;
+            }
+            grantData = await res.json();
+          } catch (grantErr) {
+            if (openSeq !== state.previewOpenSeq) return;
+            file.awaitingExternalAuth = false;
+            upsertOpenTab(file);
+            renderPreviewErrorCard(stage, grantErr, file);
+            return;
+          }
+
+          if (openSeq !== state.previewOpenSeq) return;
+          const previousKey = pathKey(file.path);
+          file.path = grantData?.path || file.path;
+          if (pathKey(file.path) !== previousKey) {
+            state.openTabs = state.openTabs.filter((tab) => pathKey(tab.path) !== previousKey);
+          }
+          file.version = '';
+          file.accessScope = 'external-preview';
+          file.canSave = false;
+          file.canSaveAs = false;
+          file.canOpenLocal = false;
+          file.awaitingExternalAuth = false;
+          upsertOpenTab(file);
+          showToast('已授权本次会话临时只读预览', 2000);
+          await openFilePreview(file, { skipDirtyCheck: true });
+        });
+        actions.appendChild(confirmBtn);
+      } else {
+        title.textContent = '文档预览失败';
+        desc.textContent = msg;
+      }
+
+      if (file?.path) {
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'ws-btn-ghost ws-btn-xs';
+        copyBtn.textContent = '复制路径';
+        copyBtn.addEventListener('click', () => copyText(file.path, '已复制文件路径'));
+        actions.appendChild(copyBtn);
+        card.appendChild(actions);
+      }
     }
 
     stage.replaceChildren(card);
@@ -1951,6 +2126,7 @@
     $('previewHeader').classList.add('is-hidden');
     $('previewEngineBadge').classList.add('is-hidden');
     $('previewEngineBadge').textContent = '';
+    syncPreviewAccessUi(null);
     $('previewSubtoolbar').classList.add('is-hidden');
     $('previewSubtoolbar').innerHTML = '';
     motionClose(quoteFab);
@@ -2521,9 +2697,11 @@
   }
 
   async function pollActiveFileStat() {
-    if (state.statPollInFlight || !state.activeFile?.path) return;
+    if (state.statPollInFlight || !state.activeFile?.path || state.activeFile.awaitingExternalAuth) return;
+    if (state.previewStatSeq === state.previewOpenSeq) return;
     const targetPath = state.activeFile.path;
     const targetSeq = state.previewOpenSeq;
+    const requestedRoots = state.roots;
     state.statPollInFlight = true;
     try {
       const data = await getJson(
@@ -2533,7 +2711,9 @@
       );
       if (
         state.previewOpenSeq !== targetSeq ||
+        requestedRoots !== state.roots ||
         !state.activeFile ||
+        state.activeFile.awaitingExternalAuth ||
         pathKey(state.activeFile.path) !== pathKey(targetPath)
       ) {
         return;
@@ -2611,7 +2791,21 @@
       }
       if (regSeq !== state.workspaceRegSeq || res?.applied === false) return;
 
-      state.roots = res.roots || [];
+      const roots = res.roots || [];
+      const rootsChanged = roots.length !== state.roots.length
+        || roots.some((root, i) => pathKey(root.path) !== pathKey(state.roots[i].path));
+      state.roots = roots;
+      if (rootsChanged) {
+        for (const file of [...state.openTabs, state.activeFile]) {
+          if (!file) continue;
+          file.accessScope = '';
+          file.canSave = undefined;
+          file.canSaveAs = undefined;
+          file.canOpenLocal = undefined;
+          file.awaitingExternalAuth = false;
+        }
+        renderProducedStrip();
+      }
 
       const sel = $('rootSelector');
       sel.innerHTML = '';
@@ -3281,13 +3475,18 @@
   function parseDeepLinkFileParam(rawParam) {
     let clean = String(rawParam || '').trim();
     if (!clean) return null;
-    clean = clean.replace(/#.*$/, '');
-    if (!clean) return null;
     const hadFileScheme = /^file:\/\//i.test(clean);
-    clean = clean.replace(/^file:\/\/(?:localhost)?/i, '');
-    try {
-      clean = decodeURIComponent(clean);
-    } catch {}
+    if (hadFileScheme) {
+      clean = clean.replace(/#.*$/, '').replace(/^file:\/\/(?:localhost)?/i, '');
+    } else {
+      clean = clean.replace(/#L\d+(?:-L?\d+)?$/i, '');
+    }
+    // URLSearchParams 已经解码一次，普通路径中的字面百分号要保留。
+    if (hadFileScheme || /%(?:2f|3a|5c)/i.test(clean)) {
+      try {
+        clean = decodeURIComponent(clean);
+      } catch {}
+    }
     clean = clean.replace(/^\/([A-Za-z]:[\\/])/, '$1');
     if (!clean) return null;
 

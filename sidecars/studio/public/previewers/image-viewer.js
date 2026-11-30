@@ -22,6 +22,32 @@
   const FONT = '"Segoe UI", "Microsoft YaHei", sans-serif';
   const CROP_HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
 
+  async function createHttpError(resp, prefix) {
+    let detail = '';
+    let payload = null;
+    try {
+      const raw = (await resp.text()).trim();
+      if (raw.startsWith('{')) {
+        payload = JSON.parse(raw);
+        if (typeof payload?.error === 'string' && payload.error.trim()) {
+          detail = payload.error.trim();
+        }
+      } else if (raw && raw.length <= 300) {
+        detail = raw;
+      }
+    } catch {}
+    const err = new Error(
+      detail ? `${prefix}: HTTP ${resp.status} (${detail})` : `${prefix}: HTTP ${resp.status}`
+    );
+    err.status = resp.status;
+    if (payload?.code) err.code = payload.code;
+    if (typeof payload?.canRequestExternalPreview === 'boolean') {
+      err.canRequestExternalPreview = payload.canRequestExternalPreview;
+    }
+    if (detail) err.serverError = detail;
+    return err;
+  }
+
   function element(tag, className, text) {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -313,7 +339,7 @@
       const query = new URLSearchParams({ path: file.path, conversationId: conversationId || '' });
       if (getWorkspaceGen) query.set('workspaceGen', String(getWorkspaceGen()));
       const response = await apiFetch('/api/file/raw?' + query, { signal });
-      if (!response.ok) throw new Error('读取图片失败（HTTP ' + response.status + '）');
+      if (!response.ok) throw await createHttpError(response, '读取图片失败');
       sourceVersion = response.headers.get('X-File-Version') || file.version || '';
       sourceMtime = Number(response.headers.get('X-File-Mtime')) || file.mtimeMs;
       const raw = await response.blob();

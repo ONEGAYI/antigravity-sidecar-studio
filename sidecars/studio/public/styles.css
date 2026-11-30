@@ -1018,6 +1018,17 @@ input::placeholder, textarea::placeholder {
   white-space: nowrap;
 }
 
+.ws-access-pill {
+  background: color-mix(in srgb, var(--ws-warn) 9%, var(--ws-card));
+  color: var(--ws-fg);
+  border-color: color-mix(in srgb, var(--ws-warn) 34%, var(--ws-border));
+}
+
+.ws-access-pill.is-external {
+  background: color-mix(in srgb, var(--ws-warn) 16%, var(--ws-card));
+  border-color: color-mix(in srgb, var(--ws-warn) 55%, var(--ws-border));
+}
+
 .ws-live-pill {
   font-size: 10.5px;
   color: var(--ws-success);
@@ -1195,6 +1206,22 @@ input::placeholder, textarea::placeholder {
   font-size: 11px !important;
   opacity: 0.85;
   word-break: break-word;
+}
+
+.ws-error-path-box {
+  margin-top: 10px;
+  padding: 7px 10px;
+  max-width: min(520px, 100%);
+  border-radius: 7px;
+  border: 1px solid var(--ws-border);
+  background: var(--ws-card);
+  color: var(--ws-fg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  word-break: break-all;
+  user-select: text;
+  text-align: left;
 }
 
 /* Native MP4 Video Preview */

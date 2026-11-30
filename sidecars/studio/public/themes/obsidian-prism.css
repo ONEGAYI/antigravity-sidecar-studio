@@ -231,6 +231,19 @@
   background: var(--prism-glass-chrome);
 }
 
+:root[data-skin="prism"] .ws-access-pill.is-external {
+  background:
+    var(--prism-card-sheen)
+    color-mix(in srgb, var(--ws-warn) 16%, var(--ws-card));
+  border-color: color-mix(in srgb, var(--ws-warn) 55%, var(--ws-border));
+  box-shadow: var(--prism-top-edge);
+}
+
+:root[data-skin="prism"] .ws-error-path-box {
+  background: var(--prism-card-sheen) var(--ws-card);
+  box-shadow: var(--prism-top-edge);
+}
+
 :root[data-skin="prism"] .ws-tree-pane {
   box-shadow: var(--prism-top-edge);
   transition:

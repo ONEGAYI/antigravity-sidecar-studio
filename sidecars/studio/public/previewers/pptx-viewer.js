@@ -10,6 +10,32 @@
     return f(url, options);
   }
 
+  async function createHttpError(resp, prefix) {
+    let detail = '';
+    let payload = null;
+    try {
+      const raw = (await resp.text()).trim();
+      if (raw.startsWith('{')) {
+        payload = JSON.parse(raw);
+        if (typeof payload?.error === 'string' && payload.error.trim()) {
+          detail = payload.error.trim();
+        }
+      } else if (raw && raw.length <= 300) {
+        detail = raw;
+      }
+    } catch {}
+    const err = new Error(
+      detail ? `${prefix}: HTTP ${resp.status} (${detail})` : `${prefix}: HTTP ${resp.status}`
+    );
+    err.status = resp.status;
+    if (payload?.code) err.code = payload.code;
+    if (typeof payload?.canRequestExternalPreview === 'boolean') {
+      err.canRequestExternalPreview = payload.canRequestExternalPreview;
+    }
+    if (detail) err.serverError = detail;
+    return err;
+  }
+
   function readEditableText(root) {
     let out = '';
     function walk(node, isBlockStart) {
@@ -598,7 +624,7 @@
       conversationId || ''
     )}&t=${Math.floor(file.mtimeMs || Date.now())}`;
     const resp = await apiFetch(rawUrl, { method: 'GET' });
-    if (!resp.ok) throw new Error(`读取 PPTX 失败: HTTP ${resp.status}`);
+    if (!resp.ok) throw await createHttpError(resp, '读取 PPTX 失败');
     const buffer = await resp.arrayBuffer();
     if (destroyed || ctx.isStale?.()) {
       destroy();

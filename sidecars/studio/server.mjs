@@ -18,6 +18,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   truncateSync,
   unlinkSync,
   unwatchFile,
@@ -42,6 +43,7 @@ import {
   CONV_ID_RE,
   isUnderRoot,
   makeHttpError,
+  MAX_EXTERNAL_PREVIEW_FILES,
   resolveAppDataDir,
   SecurityManager,
 } from './lib/security.mjs';
@@ -175,9 +177,18 @@ function jsonResponse(ResponseClass, payload, status = 200, extraHeaders = {}) {
   });
 }
 
+function apiErrorBody(err) {
+  const body = { success: false, error: err?.message || 'Internal error' };
+  if (typeof err?.code === 'string' && err.code) body.code = err.code;
+  if (typeof err?.canRequestExternalPreview === 'boolean') {
+    body.canRequestExternalPreview = err.canRequestExternalPreview;
+  }
+  return body;
+}
+
 function handleApiError(ResponseClass, err) {
   const status = Number.isInteger(err?.status) ? err.status : 500;
-  return jsonResponse(ResponseClass, { success: false, error: err?.message || 'Internal error' }, status);
+  return jsonResponse(ResponseClass, apiErrorBody(err), status);
 }
 
 function preserveUiPrefsPatch(req) {
@@ -259,9 +270,9 @@ export function createStudioServer({
           const parsedUrl = new URL(req.url || '/', 'http://127.0.0.1');
           if (parsedUrl.pathname === '/api/file/stream') {
             assertWorkspaceGen({ workspaceGen: parsedUrl.searchParams.get('workspaceGen') });
+            const accessOptions = previewAccessOptions(parsedUrl.searchParams.get('conversationId'));
             const target = security.assertAllowedPath(parsedUrl.searchParams.get('path') || '', {
-              appDataDir,
-              convId: effectiveConvId(),
+              ...accessOptions,
               mustExist: true,
               expectFile: true,
             });
@@ -271,6 +282,7 @@ export function createStudioServer({
 
             const st = statSync(target);
             const fileVersion = computeFileVersion(target, st);
+            const scope = security.classifyAccessScope(target, accessOptions);
             const baseHeaders = {
               'Content-Type': contentType,
               'Accept-Ranges': 'bytes',
@@ -280,6 +292,7 @@ export function createStudioServer({
               'X-File-Mtime': String(st.mtimeMs),
               'X-File-Size': String(st.size),
               'X-File-Version': fileVersion,
+              'X-File-Access-Scope': scope?.accessScope || 'workspace',
             };
             const rejectRange = () => {
               res.writeHead(416, {
@@ -366,7 +379,7 @@ export function createStudioServer({
               'Cache-Control': 'no-store',
               'X-Content-Type-Options': 'nosniff',
             });
-            res.end(req.method === 'HEAD' ? undefined : JSON.stringify({ success: false, error: err?.message || 'Internal error' }));
+            res.end(req.method === 'HEAD' ? undefined : JSON.stringify(apiErrorBody(err)));
           }
           return;
         }
@@ -414,10 +427,30 @@ export function createStudioServer({
     return httpServer;
   };
 
-  const effectiveConvId = () => {
-    const hostRaw =
-      typeof app.config.conversationId === 'string' ? app.config.conversationId.trim() : '';
-    return resolveConversationId(appDataDir, hostRaw).conversationId;
+  const getHostConvId = () => {
+    const { conversationId } = app.config;
+    return typeof conversationId === 'string' ? conversationId.trim() : '';
+  };
+  const isGlobalAuxMode = () => !getHostConvId();
+  const effectiveConvId = (requestedRaw = '') => {
+    const hostRaw = getHostConvId();
+    if (hostRaw) return resolveConversationId(appDataDir, hostRaw).conversationId;
+
+    const requested = typeof requestedRaw === 'string' ? requestedRaw.trim() : '';
+    if (CONV_ID_RE.test(requested) && security.getBrainConvDir(appDataDir, requested)) {
+      return requested;
+    }
+    return resolveConversationId(appDataDir, '').conversationId;
+  };
+  const previewAccessOptions = (requestedConvId) => {
+    const globalMode = isGlobalAuxMode();
+    return {
+      appDataDir,
+      convId: effectiveConvId(requestedConvId),
+      allowCrossConvBrain: globalMode,
+      allowExternalPreview: true,
+      allowBrainSystemGenerated: !globalMode,
+    };
   };
 
   const assertWorkspaceGen = (data) => {
@@ -563,10 +596,9 @@ export function createStudioServer({
     (data) => {
       try {
         assertWorkspaceGen(data);
-        const convId = effectiveConvId();
+        const accessOptions = previewAccessOptions(data?.conversationId);
         const target = security.assertAllowedPath(data?.path || '', {
-          appDataDir,
-          convId,
+          ...accessOptions,
           mustExist: false,
         });
         if (!existsSync(target)) {
@@ -574,6 +606,7 @@ export function createStudioServer({
         }
         const st = statSync(target);
         const version = st.isFile() ? computeFileVersion(target, st) : '';
+        const scope = security.classifyAccessScope(target, accessOptions);
         return jsonResponse(ResponseClass, {
           success: true,
           path: target,
@@ -582,6 +615,7 @@ export function createStudioServer({
           size: st.size,
           mtimeMs: st.mtimeMs,
           version,
+          ...scope,
         });
       } catch (err) {
         return handleApiError(ResponseClass, err);
@@ -596,10 +630,9 @@ export function createStudioServer({
     (data) => {
       try {
         assertWorkspaceGen(data);
-        const convId = effectiveConvId();
+        const accessOptions = previewAccessOptions(data?.conversationId);
         const target = security.assertAllowedPath(data?.path || '', {
-          appDataDir,
-          convId,
+          ...accessOptions,
           mustExist: true,
           expectFile: true,
         });
@@ -636,6 +669,7 @@ export function createStudioServer({
         const contentType = ACTIVE_DOC_EXTS.has(ext)
           ? 'text/plain; charset=utf-8'
           : FILE_MIME_TYPES[ext] || 'application/octet-stream';
+        const scope = security.classifyAccessScope(target, accessOptions);
         const headers = {
           'Cache-Control': 'no-store',
           'X-Content-Type-Options': 'nosniff',
@@ -645,6 +679,7 @@ export function createStudioServer({
           'X-File-Mtime': String(st.mtimeMs),
           'X-File-Size': String(st.size),
           'X-File-Version': fileVersion,
+          'X-File-Access-Scope': scope?.accessScope || 'workspace',
         };
         if (truncated) headers['X-File-Truncated'] = '1';
         return new ResponseClass(buf, {
@@ -658,13 +693,34 @@ export function createStudioServer({
     'GET'
   );
 
+  app.api(
+    '/api/file/allow-preview',
+    (data) => {
+      try {
+        const granted = security.allowPreviewFile(data?.path || '', { appDataDir });
+        return jsonResponse(ResponseClass, {
+          success: true,
+          path: granted.path,
+          accessScope: 'external-preview',
+          readOnly: true,
+          canSave: false,
+          canSaveAs: false,
+          canOpenLocal: false,
+        });
+      } catch (err) {
+        return handleApiError(ResponseClass, err);
+      }
+    },
+    'POST'
+  );
+
   // POST /api/file/save
   app.api(
     '/api/file/save',
     (data) => {
       try {
         assertWorkspaceGen(data);
-        const convId = effectiveConvId();
+        const convId = effectiveConvId(data?.conversationId);
         const target = security.assertAllowedPath(data?.path || '', {
           appDataDir,
           convId,
@@ -875,8 +931,8 @@ export function createStudioServer({
       let ownsTemp = false;
       try {
         assertWorkspaceGen(data);
-        const convId = effectiveConvId();
-        const pathOptions = { appDataDir, convId, allowBrain: true };
+        const convId = effectiveConvId(data?.conversationId);
+        const pathOptions = { appDataDir, convId, allowBrain: true, allowBrainSystemGenerated: false };
         const brainDir = security.getBrainConvDir(appDataDir, convId);
         let brainRoot = appDataDir ? resolve(appDataDir, 'brain') : '';
         if (brainRoot) {
@@ -1031,13 +1087,14 @@ export function createStudioServer({
     async (data) => {
       try {
         assertWorkspaceGen(data);
-        const convId = effectiveConvId();
+        const convId = effectiveConvId(data?.conversationId);
         const target = security.assertAllowedPath(data?.path || '', {
           appDataDir,
           convId,
           mustExist: true,
           expectFile: true,
           allowBrain: true,
+          allowBrainSystemGenerated: false,
         });
         const brainDir = security.getBrainConvDir(appDataDir, convId);
         let brainRoot = appDataDir ? resolve(appDataDir, 'brain') : '';
@@ -1076,10 +1133,8 @@ export function createStudioServer({
         data?.workspaceGen != null && Number.isFinite(Number(data.workspaceGen))
           ? Number(data.workspaceGen)
           : null;
-      const convId = effectiveConvId();
       const target = security.assertAllowedPath(data?.path || '', {
-        appDataDir,
-        convId,
+        ...previewAccessOptions(data?.conversationId),
         mustExist: true,
         expectFile: true,
       });
@@ -1110,8 +1165,10 @@ export function createStudioServer({
       if (!meta?.absPath) {
         return jsonResponse(ResponseClass, { success: false, error: 'Cached PDF not found' }, 404);
       }
-      const convId = effectiveConvId();
-      if (!security.isAllowedPath(meta.absPath, { appDataDir, convId, mustExist: false })) {
+      if (!security.isAllowedPath(meta.absPath, {
+        ...previewAccessOptions(data?.conversationId),
+        mustExist: false,
+      })) {
         return jsonResponse(
           ResponseClass,
           { success: false, error: 'Access denied: cached PDF outside active workspace' },
@@ -1141,7 +1198,7 @@ export function createStudioServer({
     '/api/doc/produced',
     (data) => {
       try {
-        const res = extractProducedDocs(appDataDir, effectiveConvId(), {
+        const res = extractProducedDocs(appDataDir, effectiveConvId(data?.conversationId), {
           security,
           workspaceRoots: security.getRootPaths(),
         });
@@ -1161,7 +1218,7 @@ export function createStudioServer({
         const afterLine = Number(data?.afterLine || 0);
         const prevSig = typeof data?.sig === 'string' ? data.sig : '';
         const force = data?.force === '1' || data?.force === 'true' || data?.force === true;
-        const res = readTranscriptSteps(appDataDir, effectiveConvId(), {
+        const res = readTranscriptSteps(appDataDir, effectiveConvId(data?.conversationId), {
           afterLine: Number.isFinite(afterLine) ? afterLine : 0,
           prevSig,
           force,
@@ -1187,7 +1244,7 @@ export function createStudioServer({
         }
         const detail = await readFullTranscriptStep(
           appDataDir,
-          effectiveConvId(),
+          effectiveConvId(data?.conversationId),
           stepIndex
         );
         if (!detail) {
@@ -1208,7 +1265,7 @@ export function createStudioServer({
       if (!message) {
         return jsonResponse(ResponseClass, { success: false, error: 'Missing message' }, 400);
       }
-      const convId = effectiveConvId();
+      const convId = effectiveConvId(data?.conversationId);
       if (!convId) {
         return jsonResponse(
           ResponseClass,
@@ -3046,6 +3103,396 @@ async function runSelfTests() {
         }),
         (err) => err?.code === 'VENDOR_MISSING' && /docx-preview/.test(err.message)
       );
+    }
+
+    // 14. Global Aux Pane conversation selection and scoped previews.
+    {
+      const globalAppDataDir = join(tmpRoot, 'global-appdata');
+      const globalBrainRoot = join(globalAppDataDir, 'brain');
+      const convA = 'aaaaaaaa-1111-2222-3333-444444444444';
+      const convB = 'bbbbbbbb-1111-2222-3333-444444444444';
+      const convADir = join(globalBrainRoot, convA);
+      const convBDir = join(globalBrainRoot, convB);
+      const externalDir = join(tmpRoot, 'external-files');
+      const unrelatedWorkspace = join(tmpRoot, 'global-unrelated-workspace');
+      const originalEnv = {
+        conversationId: process.env.ANTIGRAVITY_CONVERSATION_ID,
+        disableDiscovery: process.env.ANTIGRAVITY_DISABLE_CONV_DISCOVERY,
+        workspaceRoots: process.env.ANTIGRAVITY_WORKSPACE_ROOTS,
+        workspaceDir: process.env.ANTIGRAVITY_WORKSPACE_DIR,
+        projectRoot: process.env.ANTIGRAVITY_PROJECT_ROOT,
+      };
+      const restoreEnv = (name, value) => {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      };
+      const restoreGlobalEnv = () => {
+        restoreEnv('ANTIGRAVITY_CONVERSATION_ID', originalEnv.conversationId);
+        restoreEnv('ANTIGRAVITY_DISABLE_CONV_DISCOVERY', originalEnv.disableDiscovery);
+        restoreEnv('ANTIGRAVITY_WORKSPACE_ROOTS', originalEnv.workspaceRoots);
+        restoreEnv('ANTIGRAVITY_WORKSPACE_DIR', originalEnv.workspaceDir);
+        restoreEnv('ANTIGRAVITY_PROJECT_ROOT', originalEnv.projectRoot);
+      };
+
+      mkdirSync(join(convADir, '.system_generated', 'logs'), { recursive: true });
+      mkdirSync(join(convADir, 'sub'), { recursive: true });
+      mkdirSync(join(convBDir, '.system_generated', 'logs'), { recursive: true });
+      mkdirSync(join(convBDir, 'sub'), { recursive: true });
+      mkdirSync(externalDir, { recursive: true });
+      mkdirSync(unrelatedWorkspace, { recursive: true });
+
+      const convAFiles = {
+        artifact: join(convADir, 'artifact.md'),
+        clip: join(convADir, 'clip.mp4'),
+        nested: join(convADir, 'sub', 'nested.md'),
+        transcript: join(convADir, '.system_generated', 'logs', 'transcript.jsonl'),
+      };
+      const convBFiles = {
+        artifact: join(convBDir, 'artifact.md'),
+        clip: join(convBDir, 'clip.mp4'),
+        nested: join(convBDir, 'sub', 'nested.md'),
+        transcript: join(convBDir, '.system_generated', 'logs', 'transcript.jsonl'),
+      };
+      const writeConversation = (files, label) => {
+        writeFileSync(files.artifact, `# ${label} artifact\n`, 'utf8');
+        writeFileSync(files.clip, videoBytes);
+        writeFileSync(files.nested, `# ${label} nested\n`, 'utf8');
+        const step = {
+          step_index: 0,
+          source: 'MODEL',
+          type: 'PLANNER_RESPONSE',
+          status: 'DONE',
+          created_at: '2026-11-19T10:00:00Z',
+          content: `Created ${files.artifact}`,
+        };
+        writeFileSync(files.transcript, JSON.stringify(step) + '\n', 'utf8');
+      };
+      writeConversation(convAFiles, 'Conversation A');
+      writeConversation(convBFiles, 'Conversation B');
+      utimesSync(convAFiles.transcript, new Date('2026-11-01T00:00:00Z'), new Date('2026-11-01T00:00:00Z'));
+      utimesSync(convBFiles.transcript, new Date('2026-11-02T00:00:00Z'), new Date('2026-11-02T00:00:00Z'));
+
+      const externalMarkdown = join(externalDir, 'outside.md');
+      const externalVideo = join(externalDir, 'outside.mp4');
+      const missingExternalMarkdown = join(externalDir, 'missing.md');
+      const unsupportedEnv = join(externalDir, '.env');
+      const unsupportedExe = join(externalDir, 'tool.exe');
+      const sshDir = join(externalDir, '.ssh');
+      const externalSystemGenerated = join(externalDir, '.system_generated');
+      mkdirSync(sshDir, { recursive: true });
+      mkdirSync(externalSystemGenerated, { recursive: true });
+      writeFileSync(externalMarkdown, '# External preview\n', 'utf8');
+      writeFileSync(externalVideo, videoBytes);
+      writeFileSync(unsupportedEnv, 'SECRET=1\n', 'utf8');
+      writeFileSync(unsupportedExe, Buffer.from('MZ'));
+      writeFileSync(join(sshDir, 'secret.md'), '# Sensitive\n', 'utf8');
+      writeFileSync(join(externalSystemGenerated, 'foo.md'), '# Internal\n', 'utf8');
+
+      const envRootNames = [
+        'ANTIGRAVITY_WORKSPACE_ROOTS',
+        'ANTIGRAVITY_WORKSPACE_DIR',
+        'ANTIGRAVITY_PROJECT_ROOT',
+      ];
+      process.env.ANTIGRAVITY_CONVERSATION_ID = '';
+      delete process.env.ANTIGRAVITY_DISABLE_CONV_DISCOVERY;
+      for (const name of envRootNames) delete process.env[name];
+
+      let globalStudio;
+      let globalHttpServer;
+      try {
+        globalStudio = createStudioServer({
+          SidecarApp,
+          Response: ResponseClass,
+          appDataDir: globalAppDataDir,
+          cacheDir,
+          studioDir: __dirname,
+          dataDir: join(tmpRoot, 'global-updater-data'),
+        });
+        globalHttpServer = await globalStudio.app.run();
+        const globalBase = `http://127.0.0.1:${globalHttpServer.address().port}`;
+        const globalPathUrl = (pathname, targetPath, conversationId = convB) => {
+          const url = new URL(pathname, globalBase);
+          url.searchParams.set('path', targetPath);
+          if (conversationId) url.searchParams.set('conversationId', conversationId);
+          return url.href;
+        };
+        const globalPost = (pathname, body, authenticated = true) => fetch(`${globalBase}${pathname}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(authenticated ? { 'X-Sidecar-Token': token } : {}),
+          },
+          body: JSON.stringify(body),
+        });
+        const assertOutsidePreviewRequest = async (pathname, targetPath, conversationId = convB) => {
+          const response = await fetch(globalPathUrl(pathname, targetPath, conversationId));
+          assert.equal(response.status, 403, `${pathname} denies ungranted external paths`);
+          const body = await response.json();
+          assert.equal(body.code, 'OUTSIDE_WORKSPACE', `${pathname} identifies a preview request`);
+          assert.equal(body.canRequestExternalPreview, true, `${pathname} permits explicit preview confirmation`);
+          return body;
+        };
+        const assertDeniedExternalPath = async (pathname, targetPath) => {
+          const response = await fetch(globalPathUrl(pathname, targetPath));
+          assert.equal(response.status, 403, `${pathname} denies sensitive or unsupported paths`);
+          const body = await response.json();
+          assert.equal(body.code, 'ACCESS_DENIED', `${pathname} does not expose sensitive path scope`);
+          assert.equal(body.canRequestExternalPreview, false);
+        };
+
+        const initialHealth = await (await fetch(`${globalBase}/api/health`)).json();
+        assert.deepEqual(initialHealth.roots, [], 'Global Aux Pane starts without registered workspace roots');
+
+        for (const [query, expected] of [
+          [`?conversationId=${convA}`, convA],
+          ['', convB],
+          ['?conversationId=invalid', convB],
+        ]) {
+          const produced = await fetch(`${globalBase}/api/doc/produced${query}`);
+          assert.equal(produced.status, 200);
+          const producedJson = await produced.json();
+          assert.equal(producedJson.conversationId, expected, 'produced docs honor Global Aux Pane conversation selection');
+          const expectedPath = realpathSync(join(globalBrainRoot, expected, 'artifact.md'));
+          assert.ok(producedJson.docs.some((doc) => doc.name === 'artifact.md' && doc.path === expectedPath));
+
+          const transcript = await fetch(`${globalBase}/api/transcript/steps${query}`);
+          assert.equal(transcript.status, 200);
+          assert.equal((await transcript.json()).conversationId, expected, 'transcript steps honor Global Aux Pane conversation selection');
+        }
+
+        for (const [targetPath, expectedText] of [
+          [convAFiles.artifact, '# Conversation A artifact\n'],
+          [convAFiles.clip, null],
+        ]) {
+          const statResponse = await fetch(globalPathUrl('/api/file/stat', targetPath));
+          assert.equal(statResponse.status, 200, 'cross-conversation brain artifact stat is readable');
+          const statJson = await statResponse.json();
+          assert.equal(statJson.accessScope, 'cross-conv-brain');
+          assert.equal(statJson.readOnly, true);
+          assert.equal(statJson.canSave, false);
+          assert.equal(statJson.canSaveAs, false);
+          assert.equal(statJson.canOpenLocal, false);
+
+          const rawResponse = await fetch(globalPathUrl('/api/file/raw', targetPath));
+          assert.equal(rawResponse.status, 200, 'cross-conversation brain files are readable');
+          assert.equal(rawResponse.headers.get('x-file-access-scope'), 'cross-conv-brain');
+          const rawBytes = Buffer.from(await rawResponse.arrayBuffer());
+          if (targetPath.endsWith('.md')) {
+            assert.equal(rawBytes.toString('utf8'), expectedText);
+          } else {
+            assert.deepEqual(rawBytes, videoBytes);
+            const streamResponse = await fetch(globalPathUrl('/api/file/stream', targetPath));
+            assert.equal(streamResponse.status, 200, 'cross-conversation video is streamable');
+            assert.equal(streamResponse.headers.get('x-file-access-scope'), 'cross-conv-brain');
+            assert.deepEqual(Buffer.from(await streamResponse.arrayBuffer()), videoBytes);
+          }
+        }
+
+        for (const pathname of ['/api/file/stat', '/api/file/raw', '/api/file/stream']) {
+          await assertDeniedExternalPath(pathname, convAFiles.transcript);
+          const selectedResponse = await fetch(globalPathUrl(pathname, convAFiles.transcript, convA));
+          assert.equal(selectedResponse.status, 403, 'selecting a conversation cannot grant raw system-generated access');
+          assert.equal((await selectedResponse.json()).code, 'ACCESS_DENIED');
+        }
+
+        const crossImage = join(convADir, 'image.png');
+        writeFileSync(crossImage, Buffer.from(pngContent, 'base64'));
+        for (const targetPath of [convAFiles.artifact, crossImage]) {
+          const save = await globalPost('/api/file/save', {
+            path: targetPath,
+            conversationId: convB,
+            content: 'unauthorized write',
+            encoding: 'utf8',
+            baseMtimeMs: statSync(targetPath).mtimeMs,
+          });
+          assert.equal(save.status, 403, 'cross-conversation brain files cannot be saved');
+          const saveAs = await globalPost('/api/file/save-as', {
+            sourcePath: targetPath,
+            conversationId: convB,
+            fileName: 'annotated.png',
+            content: pngContent,
+            encoding: 'base64',
+          });
+          assert.equal(saveAs.status, 403, 'cross-conversation brain files cannot be used for save-as');
+          const openLocal = await globalPost('/api/file/open-local', {
+            path: targetPath,
+            conversationId: convB,
+          });
+          assert.equal(openLocal.status, 403, 'cross-conversation brain files cannot be opened locally');
+        }
+
+        const unauthenticatedGrant = await globalPost('/api/file/allow-preview', { path: externalMarkdown }, false);
+        assert.equal(unauthenticatedGrant.status, 401, 'external preview grants require the Sidecar token');
+        const wrongMethodGrant = await fetch(`${globalBase}/api/file/allow-preview`);
+        assert.equal(wrongMethodGrant.status, 405, 'external preview grants reject GET');
+
+        const assertExternalExistenceHidden = async (conversationId) => {
+          for (const pathname of ['/api/file/stat', '/api/file/raw']) {
+            const existing = await assertOutsidePreviewRequest(pathname, externalMarkdown, conversationId);
+            const missing = await assertOutsidePreviewRequest(pathname, missingExternalMarkdown, conversationId);
+            assert.deepEqual(existing, missing, `${pathname} does not reveal external file existence`);
+          }
+        };
+        process.env.ANTIGRAVITY_DISABLE_CONV_DISCOVERY = '1';
+        await assertExternalExistenceHidden('');
+        await assertOutsidePreviewRequest('/api/file/stream', externalVideo, '');
+        const noWorkspaceGrant = await globalPost('/api/file/allow-preview', { path: pathToFileURL(externalVideo).href });
+        assert.equal(noWorkspaceGrant.status, 200, 'eligible files can be granted without a workspace or conversation');
+        const noWorkspaceStream = await fetch(globalPathUrl('/api/file/stream', externalVideo, ''));
+        assert.equal(noWorkspaceStream.headers.get('x-file-access-scope'), 'external-preview');
+        assert.deepEqual(Buffer.from(await noWorkspaceStream.arrayBuffer()), videoBytes);
+        delete process.env.ANTIGRAVITY_DISABLE_CONV_DISCOVERY;
+
+        const systemPath = process.platform === 'win32'
+          ? join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'drivers', 'etc', 'hosts')
+          : '/etc/hosts';
+        for (const targetPath of [
+          unsupportedEnv,
+          unsupportedExe,
+          join(sshDir, 'secret.md'),
+          join(externalSystemGenerated, 'foo.md'),
+          systemPath,
+          join(dirname(systemPath), 'preview-test.md'),
+        ]) {
+          await assertDeniedExternalPath('/api/file/stat', targetPath);
+          await assertDeniedExternalPath('/api/file/raw', targetPath);
+        }
+
+        const workspaceRegistration = await globalPost('/api/workspace/register', {
+          workspaceUris: [pathToFileURL(unrelatedWorkspace).href],
+        });
+        assert.equal(workspaceRegistration.status, 200);
+        const workspaceJson = await workspaceRegistration.json();
+        assert.equal(workspaceJson.roots.length, 1);
+        await assertExternalExistenceHidden(convB);
+
+        for (const targetPath of [
+          missingExternalMarkdown, unsupportedEnv, join(sshDir, 'secret.md'),
+          join(externalSystemGenerated, 'foo.md'), convAFiles.transcript,
+        ]) {
+          const response = await globalPost('/api/file/allow-preview', { path: targetPath });
+          assert.equal(response.status, targetPath === missingExternalMarkdown ? 404 : 403, 'preview grant validates existence and sensitive scope');
+        }
+
+        const blockedEnvLink = join(externalDir, 'blocked-env-link.md');
+        const blockedSystemLink = join(externalDir, 'blocked-system-link.md');
+        for (const [target, link] of [
+          [unsupportedEnv, blockedEnvLink],
+          [join(externalSystemGenerated, 'foo.md'), blockedSystemLink],
+        ]) {
+          try {
+            symlinkSync(target, link, 'file');
+          } catch (err) {
+            if (process.platform === 'win32' && ['EPERM', 'EACCES', 'ENOTSUP', 'EINVAL'].includes(err?.code)) {
+              console.log('[antigravity-sidecar-studio --test] Skipping external symlink checks (Windows permissions)');
+              break;
+            }
+            throw err;
+          }
+          const response = await globalPost('/api/file/allow-preview', { path: link });
+          assert.equal(response.status, 403, 'preview grant resolves symlinks before checking sensitive targets');
+        }
+
+        for (const targetPath of [externalMarkdown, externalVideo]) {
+          const grant = await globalPost('/api/file/allow-preview', { path: targetPath });
+          assert.equal(grant.status, 200, 'supported external files can receive an explicit read-only grant');
+          const grantJson = await grant.json();
+          assert.equal(grantJson.accessScope, 'external-preview');
+          assert.equal(grantJson.readOnly, true);
+          assert.equal(grantJson.canSave, false);
+          assert.equal(grantJson.canSaveAs, false);
+          assert.equal(grantJson.canOpenLocal, false);
+        }
+
+        const externalStat = await fetch(globalPathUrl('/api/file/stat', externalMarkdown));
+        assert.equal(externalStat.status, 200);
+        assert.equal((await externalStat.json()).accessScope, 'external-preview');
+        const externalRaw = await fetch(globalPathUrl('/api/file/raw', externalMarkdown));
+        assert.equal(externalRaw.status, 200);
+        assert.equal(externalRaw.headers.get('x-file-access-scope'), 'external-preview');
+        assert.equal(await externalRaw.text(), '# External preview\n');
+        const externalStream = await fetch(globalPathUrl('/api/file/stream', externalVideo));
+        assert.equal(externalStream.status, 200);
+        assert.equal(externalStream.headers.get('x-file-access-scope'), 'external-preview');
+        assert.deepEqual(Buffer.from(await externalStream.arrayBuffer()), videoBytes);
+
+        for (const pathname of ['/api/file/save', '/api/file/save-as', '/api/file/open-local']) {
+          const body = pathname === '/api/file/save'
+            ? { path: externalMarkdown, content: 'write', encoding: 'utf8', baseMtimeMs: statSync(externalMarkdown).mtimeMs }
+            : pathname === '/api/file/save-as'
+              ? { sourcePath: externalMarkdown, fileName: 'copy.png', content: pngContent, encoding: 'base64' }
+              : { path: externalMarkdown };
+          const response = await globalPost(pathname, body);
+          assert.equal(response.status, 403, `${pathname} ignores external preview grants`);
+        }
+        const externalTree = await fetch(`${globalBase}/api/workspace/tree?root=${encodeURIComponent(externalDir)}`);
+        assert.equal(externalTree.status, 403, 'workspace tree remains limited to registered roots');
+
+        assert.equal(MAX_EXTERNAL_PREVIEW_FILES, 32);
+        const previewFiles = Array.from({ length: MAX_EXTERNAL_PREVIEW_FILES + 1 }, (_, index) =>
+          join(externalDir, `lru-${index + 1}.md`)
+        );
+        for (const targetPath of previewFiles) {
+          writeFileSync(targetPath, '# LRU entry\n', 'utf8');
+          const grant = await globalPost('/api/file/allow-preview', { path: targetPath });
+          assert.equal(grant.status, 200);
+        }
+        for (const [index, targetPath] of previewFiles.entries()) {
+          const response = await fetch(globalPathUrl('/api/file/stat', targetPath));
+          if (index === 0) {
+            assert.equal(response.status, 403, 'LRU eviction revokes the oldest external preview grant');
+            const body = await response.json();
+            assert.equal(body.code, 'OUTSIDE_WORKSPACE');
+            assert.equal(body.canRequestExternalPreview, true);
+          } else {
+            assert.equal(response.status, 200, 'LRU retains the latest 32 external preview grants');
+          }
+        }
+
+        const hostLockedSecurity = new SecurityManager({
+          hostWorkspaceUris: [pathToFileURL(unrelatedWorkspace).href],
+        });
+        assert.equal(hostLockedSecurity.canRequestExternalPreview(externalMarkdown, { appDataDir: globalAppDataDir }), false);
+        assert.throws(
+          () => hostLockedSecurity.allowPreviewFile(externalMarkdown, { appDataDir: globalAppDataDir }),
+          (err) => err?.status === 403 && err?.code === 'ACCESS_DENIED' && err?.canRequestExternalPreview === false
+        );
+
+        const overlappingRegistration = await globalPost('/api/workspace/register', {
+          workspaceUris: [pathToFileURL(globalAppDataDir).href],
+        });
+        assert.equal(overlappingRegistration.status, 200);
+        const overlappingStat = await fetch(globalPathUrl('/api/file/stat', convAFiles.artifact));
+        assert.equal(overlappingStat.status, 200);
+        assert.equal((await overlappingStat.json()).accessScope, 'cross-conv-brain');
+        const overlappingSave = await globalPost('/api/file/save', {
+          path: convAFiles.artifact,
+          conversationId: convB,
+          content: 'overlap write',
+          encoding: 'utf8',
+          baseMtimeMs: statSync(convAFiles.artifact).mtimeMs,
+        });
+        assert.equal(overlappingSave.status, 403, 'overlapping workspace roots do not grant cross-conversation brain writes');
+        const overlappingSaveAs = await globalPost('/api/file/save-as', {
+          sourcePath: convAFiles.artifact,
+          conversationId: convB,
+          fileName: 'overlap.png',
+          content: pngContent,
+          encoding: 'base64',
+        });
+        assert.equal(overlappingSaveAs.status, 403);
+        const overlappingOpenLocal = await globalPost('/api/file/open-local', {
+          path: convAFiles.artifact,
+          conversationId: convB,
+        });
+        assert.equal(overlappingOpenLocal.status, 403);
+      } finally {
+        try {
+          if (globalStudio) await globalStudio.close();
+        } finally {
+          restoreGlobalEnv();
+        }
+      }
     }
 
     await runUpdaterSelfTests({ SidecarApp, ResponseClass });

@@ -1,11 +1,20 @@
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const CONV_ID_RE = /^[0-9a-f-]{8,64}$/i;
 export const CACHE_KEY_RE = /^[a-f0-9]{16,64}$/i;
+export const ALLOWED_EXTERNAL_PREVIEW_EXTS = new Set([
+  '.md', '.markdown', '.txt',
+  '.docx', '.xlsx', '.xls', '.csv', '.pptx', '.pdf',
+  '.png', '.jpg', '.jpeg', '.webp', '.svg', '.gif', '.bmp', '.ico',
+  '.mp4',
+]);
+export const MAX_EXTERNAL_PREVIEW_FILES = 32;
 const IS_WIN = process.platform === 'win32';
+const SYSTEM_GENERATED = '.system_generated';
+const SENSITIVE_PREVIEW_SEGMENTS = new Set([SYSTEM_GENERATED, '.ssh', '.gnupg', '.aws', '.kube']);
 
 export function resolveAppDataDir() {
   const execDataDir = process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
@@ -59,10 +68,71 @@ export function isUnderRoot(targetReal, rootReal) {
   return t.startsWith(prefix);
 }
 
-export function makeHttpError(status, message) {
+export function makeHttpError(status, message, extra = {}) {
   const err = new Error(message);
   err.status = status;
+  if (extra && typeof extra === 'object') Object.assign(err, extra);
   return err;
+}
+
+function tryRealPath(path) {
+  if (!path) return '';
+  try {
+    return realpathSync(path);
+  } catch {
+    return '';
+  }
+}
+
+function pathSegments(path) {
+  return path.split(/[/\\]+/).filter(Boolean);
+}
+
+function normalizedSegment(segment) {
+  const lower = segment.toLowerCase();
+  return IS_WIN ? lower.replace(/[. ]+$/, '') : lower;
+}
+
+function getBrainRoots(appDataDir) {
+  const local = appDataDir ? resolve(appDataDir, 'brain') : '';
+  return { local, real: tryRealPath(local) };
+}
+
+function isInBrain(path, brainRoots) {
+  return [brainRoots.local, brainRoots.real].some((root) => root && isUnderRoot(path, root));
+}
+
+function isBrainSystemGeneratedPath(path, convDir) {
+  if (!convDir) return false;
+  if (isUnderRoot(path, convDir) && pathSegments(relative(convDir, path))
+    .some((segment) => normalizedSegment(segment) === SYSTEM_GENERATED)) {
+    return true;
+  }
+  const sysGenReal = tryRealPath(join(convDir, SYSTEM_GENERATED));
+  return Boolean(sysGenReal && isUnderRoot(path, sysGenReal));
+}
+
+function externalPreviewLocalPath(rawPath) {
+  if (typeof rawPath !== 'string') return '';
+  const input = rawPath.trim();
+  if (!isAbsolute(input) && !/^file:\/\//i.test(input)) return '';
+  const local = uriToLocalPath(rawPath);
+  return isAbsolute(local) && !local.includes('\0') && local.length <= 4096 ? local : '';
+}
+
+function isBlockedExternalPreviewPath(absPath, appDataDir = '') {
+  const systemRoots = IS_WIN
+    ? [resolve(process.env.SystemRoot || 'C:\\Windows')]
+    : ['/etc', '/private/etc', '/proc', '/sys', '/dev'];
+  if (IS_WIN) systemRoots.push(tryRealPath(systemRoots[0]));
+  if (systemRoots.some((root) => root && isUnderRoot(absPath, root))) return true;
+
+  const brainRoots = getBrainRoots(appDataDir);
+  const brainRoot = [brainRoots.local, brainRoots.real]
+    .find((root) => root && isUnderRoot(absPath, root));
+  const sensitivePath = brainRoot ? relative(brainRoot, absPath) : absPath;
+  return pathSegments(sensitivePath).some((segment) => SENSITIVE_PREVIEW_SEGMENTS.has(normalizedSegment(segment)))
+    || pathSegments(absPath).some((segment) => SENSITIVE_PREVIEW_SEGMENTS.has(normalizedSegment(segment)));
 }
 
 function parseEnvWorkspaceList() {
@@ -97,6 +167,7 @@ function parseEnvWorkspaceList() {
 export class SecurityManager {
   #roots = new Map(); // normalizedRealPath -> { path, uri, name }
   #hostLockedRoots = new Map(); // normalizedRealPath -> { path, uri, name }
+  #previewFiles = new Map(); // normalizedRealPath -> realPath
   #generation = 0;
 
   constructor({ hostWorkspaceUris } = {}) {
@@ -203,20 +274,87 @@ export class SecurityManager {
       if (!existsSync(brainRootPath) || !existsSync(candidate)) return null;
       const brainRootReal = realpathSync(brainRootPath);
       const real = realpathSync(candidate);
-      if (!isUnderRoot(real, brainRootReal)) return null;
+      if (normalizeCase(real) === normalizeCase(brainRootReal) || !isUnderRoot(real, brainRootReal)) return null;
       return statSync(real).isDirectory() ? real : null;
     } catch {
       return null;
     }
   }
 
-  #allowedRoots(appDataDir, convId, { allowBrain = true } = {}) {
-    const roots = this.getRootPaths();
-    if (allowBrain) {
-      const brain = this.getBrainConvDir(appDataDir, convId);
-      if (brain) roots.push(brain);
+  isAllowedCrossConvBrainPath(absOrRealPath, appDataDir, { mustExist = true } = {}) {
+    if (!appDataDir || !absOrRealPath) return false;
+    const { local, real } = getBrainRoots(appDataDir);
+    if (!real) return false;
+    const matchedRoot = isUnderRoot(absOrRealPath, real) ? real : local;
+    if ((mustExist && matchedRoot !== real) || !isUnderRoot(absOrRealPath, matchedRoot)) return false;
+    const rel = relative(matchedRoot, absOrRealPath);
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) return false;
+    const [convId, ...artifactParts] = pathSegments(rel);
+    if (!CONV_ID_RE.test(convId) || !artifactParts.length) return false;
+    if (artifactParts.some((segment) => normalizedSegment(segment) === SYSTEM_GENERATED)) return false;
+
+    const convDirReal = this.getBrainConvDir(appDataDir, convId);
+    if (!convDirReal || (mustExist && !isUnderRoot(absOrRealPath, convDirReal))) return false;
+    return !isBrainSystemGeneratedPath(absOrRealPath, convDirReal);
+  }
+
+  canRequestExternalPreview(rawPath, { appDataDir = '' } = {}) {
+    if (this.hasHostLockedRoots()) return false;
+    const local = externalPreviewLocalPath(rawPath);
+    // Never resolve or stat the requested file when building a denial for an unauthenticated GET.
+    return Boolean(local && ALLOWED_EXTERNAL_PREVIEW_EXTS.has(extname(local).toLowerCase())
+      && !isBlockedExternalPreviewPath(local, appDataDir));
+  }
+
+  allowPreviewFile(rawPath, { appDataDir = '' } = {}) {
+    const denied = (message) => makeHttpError(403, message, {
+      code: 'ACCESS_DENIED', canRequestExternalPreview: false,
+    });
+    if (this.hasHostLockedRoots()) {
+      throw denied('External preview is disabled when workspace roots are host-locked');
     }
-    return roots;
+    if (typeof rawPath !== 'string' || !rawPath.trim()) {
+      throw makeHttpError(400, 'Missing path parameter');
+    }
+    if (rawPath.includes('\0') || rawPath.length > 4096) {
+      throw denied('Invalid path characters or length');
+    }
+    const local = externalPreviewLocalPath(rawPath);
+    if (!local) throw denied('Path must be an absolute local path or file URI');
+    const sensitiveError = 'Access denied: sensitive system or internal path cannot be previewed';
+    if (isBlockedExternalPreviewPath(local, appDataDir)) throw denied(sensitiveError);
+    if (!existsSync(local)) {
+      throw makeHttpError(404, 'File not found', { code: 'NOT_FOUND', canRequestExternalPreview: false });
+    }
+    const real = tryRealPath(local);
+    if (!real) throw denied('Failed to resolve path');
+    let stat;
+    try {
+      stat = statSync(real);
+    } catch {
+      throw denied('Unable to inspect file');
+    }
+    if (!stat.isFile()) throw makeHttpError(400, 'Expected a regular file');
+    if (!ALLOWED_EXTERNAL_PREVIEW_EXTS.has(extname(real).toLowerCase())) {
+      throw denied('Access denied: unsupported file type for external read-only preview');
+    }
+    if (isBlockedExternalPreviewPath(real, appDataDir)) throw denied(sensitiveError);
+
+    const key = normalizeCase(real);
+    this.#previewFiles.delete(key);
+    this.#previewFiles.set(key, real);
+    if (this.#previewFiles.size > MAX_EXTERNAL_PREVIEW_FILES) {
+      this.#previewFiles.delete(this.#previewFiles.keys().next().value);
+    }
+    return { path: real };
+  }
+
+  isPreviewFileAllowed(absOrRealPath) {
+    return typeof absOrRealPath === 'string' && this.#previewFiles.has(normalizeCase(absOrRealPath));
+  }
+
+  getPreviewFilePaths() {
+    return Array.from(this.#previewFiles.values());
   }
 
   assertAllowedRoot(rawRoot) {
@@ -246,6 +384,9 @@ export class SecurityManager {
       expectDir = false,
       expectFile = false,
       allowBrain = true,
+      allowCrossConvBrain = false,
+      allowExternalPreview = false,
+      allowBrainSystemGenerated = allowBrain,
     } = {}
   ) {
     if (typeof rawPath !== 'string' || !rawPath.trim()) {
@@ -259,33 +400,42 @@ export class SecurityManager {
       throw makeHttpError(403, 'Path must be an absolute local path or file URI');
     }
 
-    const roots = this.#allowedRoots(appDataDir, convId, { allowBrain });
-    if (roots.length === 0) {
-      throw makeHttpError(403, 'No workspace roots or active brain directory registered');
-    }
+    const roots = this.getRootPaths();
+    const brainRoots = getBrainRoots(appDataDir);
+    const activeBrainDir = this.getBrainConvDir(appDataDir, convId);
+    const activeBrainLocal = activeBrainDir && join(brainRoots.local, String(convId).trim());
+    if (allowBrain && activeBrainDir) roots.push(activeBrainDir);
 
-    let real;
-    if (existsSync(local)) {
-      try {
-        real = realpathSync(local);
-      } catch {
-        throw makeHttpError(403, 'Failed to resolve path');
+    const isOtherConvBrain = (path) => isInBrain(path, brainRoots) && !(activeBrainDir
+      && (isUnderRoot(path, activeBrainDir) || isUnderRoot(path, activeBrainLocal)));
+    const localIsOtherConvBrain = isOtherConvBrain(local);
+    const isTargetAllowed = (candidate, targetMustExist) => {
+      const isOtherBrain = isOtherConvBrain(candidate);
+      // Workspace registrations and external grants cannot enlarge the cross-conversation boundary.
+      if (localIsOtherConvBrain || isOtherBrain) {
+        return allowCrossConvBrain && isOtherBrain
+          && (!localIsOtherConvBrain || this.isAllowedCrossConvBrainPath(local, appDataDir, { mustExist: false }))
+          && this.isAllowedCrossConvBrainPath(candidate, appDataDir, { mustExist: targetMustExist });
       }
-    } else {
-      if (mustExist) {
-        // Distinguish 403 outside sandbox vs 404 inside sandbox
-        const inSandbox = roots.some((r) => isUnderRoot(local, r));
-        if (!inSandbox) {
-          throw makeHttpError(403, 'Access denied: path outside allowed workspace');
-        }
-        throw makeHttpError(404, 'File or directory not found');
-      }
-      real = local;
-    }
+      if (!allowBrainSystemGenerated && (isBrainSystemGeneratedPath(local, activeBrainLocal)
+        || isBrainSystemGeneratedPath(candidate, activeBrainDir))) return false;
+      return roots.some((root) => isUnderRoot(candidate, root))
+        || (allowExternalPreview && this.isPreviewFileAllowed(candidate));
+    };
+    const buildOutsideError = () => {
+      const canRequest = Boolean(allowExternalPreview && !localIsOtherConvBrain
+        && this.canRequestExternalPreview(rawPath, { appDataDir }));
+      return makeHttpError(403, 'Access denied: path outside allowed workspace or conversation brain', {
+        code: canRequest ? 'OUTSIDE_WORKSPACE' : 'ACCESS_DENIED',
+        canRequestExternalPreview: canRequest,
+      });
+    };
 
-    const allowed = roots.some((r) => isUnderRoot(real, r));
-    if (!allowed) {
-      throw makeHttpError(403, 'Access denied: path outside allowed workspace or conversation brain');
+    const exists = existsSync(local);
+    const real = exists ? tryRealPath(local) : local;
+    if (!real || !isTargetAllowed(real, exists)) throw buildOutsideError();
+    if (mustExist && !exists) {
+      throw makeHttpError(404, 'File or directory not found', { code: 'NOT_FOUND', canRequestExternalPreview: false });
     }
 
     if (mustExist) {
@@ -304,6 +454,31 @@ export class SecurityManager {
     }
 
     return real;
+  }
+
+  classifyAccessScope(realPath, {
+    appDataDir = '', convId = '', allowCrossConvBrain = false, allowExternalPreview = false,
+  } = {}) {
+    const activeBrainDir = this.getBrainConvDir(appDataDir, convId);
+    const inActiveBrain = Boolean(activeBrainDir && isUnderRoot(realPath, activeBrainDir));
+    const isOtherConvBrain = !inActiveBrain && isInBrain(realPath, getBrainRoots(appDataDir));
+    const isSysGen = inActiveBrain && isBrainSystemGeneratedPath(realPath, activeBrainDir);
+    if (!isOtherConvBrain && !isSysGen && this.getRootPaths().some((root) => isUnderRoot(realPath, root))) {
+      return { accessScope: 'workspace', canSave: true, canSaveAs: true, canOpenLocal: true, readOnly: false };
+    }
+    if (inActiveBrain) {
+      return { accessScope: 'brain', canSave: false, canSaveAs: !isSysGen, canOpenLocal: !isSysGen, readOnly: true };
+    }
+    const readOnly = { canSave: false, canSaveAs: false, canOpenLocal: false, readOnly: true };
+    if (isOtherConvBrain) {
+      return allowCrossConvBrain && this.isAllowedCrossConvBrainPath(realPath, appDataDir, { mustExist: false })
+        ? { accessScope: 'cross-conv-brain', ...readOnly }
+        : null;
+    }
+    if (allowExternalPreview && this.isPreviewFileAllowed(realPath)) {
+      return { accessScope: 'external-preview', ...readOnly };
+    }
+    return null;
   }
 
   isAllowedPath(rawPath, opts) {
