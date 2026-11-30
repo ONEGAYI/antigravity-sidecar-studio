@@ -17,6 +17,7 @@
     <a href="#核心功能">核心功能</a> ·
     <a href="#快速安装">快速安装</a> ·
     <a href="#跨平台与引擎兼容矩阵">兼容矩阵</a> ·
+    <a href="#问题反馈">问题反馈</a> ·
     <a href="https://github.com/burnerous/antigravity-sidecar-studio/releases">更新日志</a> ·
     <a href="https://www.bilibili.com/video/BV1SWyhzAE55/">演示视频</a>
   </p>
@@ -55,7 +56,7 @@
 ### 工作区文件树与对话联动
 
 - **项目文件树**：通过 `window.sidecar.getWorkspaceUris()` 与 `onWorkspaceChange()` 自动同步单根或多根工作区；支持侧滑展开收起、目录懒加载、模糊搜索（拦截符号链接越界与循环）、忽略目录切换、监听断线自动重连、原生 `fileView` 打开，以及路径快捷复制与发送。
-- **产出标签与文件追踪**：自动汇总对话产出文档并生成顶部可关闭标签栏，支持已打开标签速查过滤、鼠标中键关闭、右键菜单（定位文件 / 关闭其他 / 关闭右侧 / 关闭全部）及顶部「关闭全部」长按防误触确认；预览栏可一键定位当前文件至左侧目录树；已打开文件变更后 2 秒内自动刷新。
+- **产出标签与文件追踪**：自动汇总对话产出文档并生成顶部可关闭标签栏，支持已打开标签速查过滤、鼠标中键关闭、右键菜单（定位文件 / 关闭其他 / 关闭右侧 / 关闭全部）及顶部「关闭全部」长按防误触确认；预览栏可一键定位当前文件至左侧目录树或使用本机默认应用打开；已打开文件变更后 2 秒内自动刷新。
 - **划词引用与待发批注**：划词或选表后可直接引用发送给 AI，也可先加入「待发批注」暂存篮，支持跨文档叠加多条记录、刷新后保留、内联修改以及一键合并发送。
 
 ### 只读对话轨迹查看器
@@ -207,7 +208,15 @@ npm test   # 可选：运行本地自测
 
 </details>
 
+## 问题反馈
+
+使用过程中遇到预览异常、编辑报错或安装问题，欢迎通过 GitHub Issues 反馈（提交前建议先查看上方 [常见问题](#常见问题) 或检索是否已有同类 Issue）：
+
+- **反馈通道**：[提交 Bug 反馈](https://github.com/burnerous/antigravity-sidecar-studio/issues/new?template=bug_report.yml) · [提交功能建议](https://github.com/burnerous/antigravity-sidecar-studio/issues/new?template=feature_request.yml) · [浏览已有 Issues](https://github.com/burnerous/antigravity-sidecar-studio/issues)
+- **最快提供环境信息**：在 Sidecar Studio 右上角打开 **「更新与反馈」** 弹窗，点击 **「复制诊断信息」** 即可一键生成脱敏后的运行环境摘要（自动剔除本机路径、文件名与操作系统用户名），直接粘贴到 Bug 表单即可。
+- **无法启动时排查**：若面板本身无法加载，可在终端运行 `npm --prefix sidecars/studio test` 并附上结果，或粘贴 Antigravity 开发者工具 Console 中的报错片段；上传截图或最小复现样例前请先对敏感内容打码脱敏。
+
 ## 开源协议与作者
 
 - **作者**：Lu0H1N（GitHub：[@burnerous](https://github.com/burnerous) · Bilibili：`Lu0H1N`）
-- **许可证**：基于 [MIT License](./LICENSE) 开源，欢迎提交 Issue 与 Pull Request。
+- **许可证**：基于 [MIT License](./LICENSE) 开源，欢迎提交 [Issue](https://github.com/burnerous/antigravity-sidecar-studio/issues) 与 [Pull Request](https://github.com/burnerous/antigravity-sidecar-studio/pulls)。

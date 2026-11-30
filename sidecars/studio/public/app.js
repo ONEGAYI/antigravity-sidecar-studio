@@ -83,6 +83,7 @@
     activeCleanup: null,
     previewOpenSeq: 0,
     statPollInFlight: false,
+    localOpenInFlight: false,
     pollTimers: [],
     producedDocs: [],
     producedOnlyDocs: true,
@@ -107,6 +108,7 @@
     tabContextTarget: null,
     openTabsFilterQuery: '',
     bootId: '',
+    healthSnapshot: null,
     backendVendorReady: true,
     missingVendorAssets: [],
     vendorBannerDismissed: false,
@@ -228,6 +230,7 @@
       try {
         const health = await getJson('/api/health');
         if (!health?.success) return;
+        state.healthSnapshot = health;
         syncVendorHealthUi(health);
         if (health.vendorReady === true) {
           stopVendorRecoveryWatcher();
@@ -249,6 +252,7 @@
       try {
         const health = await getJson('/api/health');
         if (health?.success) {
+          state.healthSnapshot = health;
           syncVendorHealthUi(health);
           if (health.vendorReady === false) {
             if (Date.now() >= state.vendorForceReloadUntil) {
@@ -275,6 +279,7 @@
     try {
       const health = await getJson('/api/health');
       if (health?.success) {
+        state.healthSnapshot = health;
         syncVendorHealthUi(health);
         const bootChanged = Boolean(state.bootId && health.bootId && health.bootId !== state.bootId);
         const vendorNeedsReload = getMissingFrontendVendors().length > 0 && health.vendorReady === true;
@@ -869,11 +874,29 @@
 
   async function copyText(txt, toastLabel) {
     try {
-      await navigator.clipboard.writeText(txt);
-      showToast(toastLabel);
-    } catch {
-      showToast('剪贴板写入受限');
-    }
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(txt);
+        showToast(toastLabel);
+        return true;
+      }
+    } catch {}
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = txt;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0;pointer-events:none;';
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, ta.value.length);
+      const ok = document.execCommand('copy');
+      ta.remove();
+      if (ok) {
+        showToast(toastLabel);
+        return true;
+      }
+    } catch {}
+    showToast('剪贴板写入受限');
+    return false;
   }
 
   function openInNativeTab(file) {
@@ -883,6 +906,45 @@
       showToast(`已请求原生打开 ${file.name}`);
     } else {
       showToast('当前独立浏览器模式不支持原生标签页打开');
+    }
+  }
+
+  async function openInLocalApp(file, triggerBtn = null) {
+    if (!file?.path) return false;
+    if (state.localOpenInFlight) return false;
+    state.localOpenInFlight = true;
+    if (triggerBtn) triggerBtn.disabled = true;
+    try {
+      const res = await apiFetch('/api/file/open-local', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          path: file.path,
+          conversationId: state.conversationId,
+          workspaceGen: state.workspaceGen,
+        }),
+      });
+      let resData = null;
+      try {
+        resData = await res.json();
+      } catch {}
+      if (!res.ok || !resData?.success) {
+        const errMsg = resData?.error || `HTTP ${res.status}`;
+        showToast(`本地打开失败: ${errMsg}`, 3000);
+        return false;
+      }
+      if (resData.mode === 'open-with') {
+        showToast(`未设置默认应用，已调起系统打开方式：${file.name}`, 2400);
+      } else {
+        showToast(`已使用本机默认应用打开 ${file.name}`, 2000);
+      }
+      return true;
+    } catch (err) {
+      showToast(`本地打开失败: ${err?.message || String(err)}`, 3000);
+      return false;
+    } finally {
+      state.localOpenInFlight = false;
+      if (triggerBtn) triggerBtn.disabled = false;
     }
   }
 
@@ -1312,13 +1374,14 @@
         actions.appendChild(copyBtn);
       }
 
-      if (file?.uri) {
-        const nativeBtn = document.createElement('button');
-        nativeBtn.type = 'button';
-        nativeBtn.className = 'ws-btn-ghost ws-btn-xs';
-        nativeBtn.textContent = '原生打开';
-        nativeBtn.addEventListener('click', () => openInNativeTab(file));
-        actions.appendChild(nativeBtn);
+      if (file?.path) {
+        const localOpenBtn = document.createElement('button');
+        localOpenBtn.type = 'button';
+        localOpenBtn.className = 'ws-btn-ghost ws-btn-xs';
+        localOpenBtn.textContent = '本地打开';
+        localOpenBtn.title = '使用本机的默认应用打开';
+        localOpenBtn.addEventListener('click', () => openInLocalApp(file, localOpenBtn));
+        actions.appendChild(localOpenBtn);
       }
 
       card.appendChild(actions);
@@ -1338,7 +1401,9 @@
   $('previewLocateTreeBtn')?.addEventListener('click', () => {
     if (state.activeFile) revealFileInTree(state.activeFile);
   });
-  $('previewOpenNativeBtn').addEventListener('click', () => openInNativeTab(state.activeFile));
+  $('previewOpenLocalBtn')?.addEventListener('click', (e) => {
+    openInLocalApp(state.activeFile, e.currentTarget);
+  });
   $('previewSendPathBtn').addEventListener('click', () => {
     if (state.activeFile) sendFilePathToAgent(state.activeFile);
   });
@@ -2694,6 +2759,96 @@
       : 'node ~/.gemini/config/plugins/antigravity-sidecar-studio/sidecars/studio/scripts/update.mjs --apply';
   }
 
+  const DEFAULT_REPO_SLUG = 'burnerous/antigravity-sidecar-studio';
+
+  function getSafeRepoSlug() {
+    const raw = String(state.updateStatus?.repo?.slug || '').trim();
+    return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(raw) ? raw : DEFAULT_REPO_SLUG;
+  }
+
+  function buildIssueUrl(templateName) {
+    return `https://github.com/${getSafeRepoSlug()}/issues/new?template=${encodeURIComponent(templateName)}`;
+  }
+
+  function buildDiagnosticSummary(healthOverride = null) {
+    const health =
+      healthOverride && healthOverride.success !== false ? healthOverride : state.healthSnapshot;
+    const st = state.updateStatus;
+    const rawVersion = String(health?.version || st?.currentVersion || '').trim();
+    const versionText = rawVersion ? `v${rawVersion.replace(/^v/i, '')}` : '未知';
+
+    const installModeRaw = health?.installMode || st?.installMode || '';
+    const installModeText =
+      installModeRaw === 'git'
+        ? 'Git 源码版 (git)'
+        : installModeRaw === 'offline-zip' || installModeRaw === 'offline'
+          ? '离线安装包 (offline-zip)'
+          : '未知';
+
+    const osText =
+      health?.platform && health?.arch
+        ? `${health.platform} ${health.osRelease || ''} (${health.arch})`.replace(/\s+/g, ' ').trim()
+        : '未知';
+    const nodeVersionText = health?.nodeVersion || '未知';
+
+    const caps = health?.converters || state.capabilities || {};
+    const converterLabel = (val) => (val ? '已检测' : '未检测');
+    const converterText = `Word COM ${converterLabel(caps.word)} / PowerPoint COM ${converterLabel(caps.powerpoint)} / LibreOffice ${converterLabel(caps.libreoffice)}`;
+
+    const backendMissing = Array.isArray(health?.missingVendorAssets)
+      ? health.missingVendorAssets.filter(
+          (r) => typeof r === 'string' && r.startsWith('/vendor/') && !r.includes('\\')
+        )
+      : state.missingVendorAssets.filter(
+          (r) => typeof r === 'string' && r.startsWith('/vendor/') && !r.includes('\\')
+        );
+    const frontendMissing = getMissingFrontendVendors().map((v) => v.route);
+    const missingRoutes = Array.from(new Set([...backendMissing, ...frontendMissing]));
+    const vendorText =
+      health?.vendorReady === false || state.backendVendorReady === false || missingRoutes.length > 0
+        ? `异常（缺失 ${missingRoutes.length} 项：${missingRoutes.slice(0, 8).join(', ')}${missingRoutes.length > 8 ? ' ...' : ''}）`
+        : '全部就绪';
+
+    const docEl = document.documentElement;
+    const skin = state.appearance?.skin || docEl?.dataset.skin || 'default';
+    const resolvedVariant = docEl?.dataset.prismResolved || state.appearance?.prismVariant || 'auto';
+    const effectiveTheme = docEl?.dataset.theme || state.hostTheme || 'dark';
+    const motion = state.appearance?.motion || docEl?.dataset.motion || 'full';
+    const themeText =
+      skin === 'prism'
+        ? `prism (${resolvedVariant}) · ${effectiveTheme} · motion:${motion}`
+        : `default · ${effectiveTheme} · motion:${motion}`;
+
+    const rawExt = String(state.activeFile?.ext || '').trim();
+    const safeExt = /^\.[a-z0-9]{1,12}$/i.test(rawExt) ? rawExt.toLowerCase() : '';
+    const rawCat = String(state.activeFile?.category || '').trim();
+    const safeCat = /^[a-z0-9_-]{1,24}$/i.test(rawCat) ? rawCat.toLowerCase() : '';
+    const safeExtCategory =
+      safeExt && safeCat && safeExt.slice(1) !== safeCat
+        ? `${safeExt} (${safeCat})`
+        : safeExt || safeCat || '无';
+    const viewText = `${state.mode || 'workbench'} · 活跃文档格式: ${safeExtCategory}`;
+
+    const rootsCount = Array.isArray(health?.roots) ? health.roots.length : state.roots.length;
+    const hostLocked = typeof health?.hostLockedRoots === 'boolean' ? health.hostLockedRoots : false;
+    const bridgeText = global.sidecar?.getWorkspaceUris ? '已连接' : '独立浏览器模式';
+    const viewportText = `${global.innerWidth}x${global.innerHeight} · DPR ${global.devicePixelRatio || 1}`;
+
+    return [
+      `- Sidecar Studio 版本: ${versionText}`,
+      `- 安装方式: ${installModeText}`,
+      `- 操作系统: ${osText}`,
+      `- Node.js 版本: ${nodeVersionText}`,
+      `- 本地转换引擎: ${converterText}`,
+      `- 离线前端依赖: ${vendorText}`,
+      `- 外观主题: ${themeText}`,
+      `- 当前视图: ${viewText}`,
+      `- 工作区挂载数: ${rootsCount} (宿主锁定: ${hostLocked ? '是' : '否'})`,
+      `- 宿主桥接: ${bridgeText}`,
+      `- 面板视口: ${viewportText}`,
+    ].join('\n');
+  }
+
   function renderUpdateCenterUi() {
     const st = state.updateStatus;
     const btn = $('updateCenterBtn');
@@ -2706,8 +2861,8 @@
       btn.title = hasUpdate
         ? `发现新版本 v${st.latest?.version}（点击查看并更新）`
         : st?.currentVersion
-          ? `Sidecar Studio v${st.currentVersion} · 检查更新`
-          : '检查 Sidecar Studio 更新';
+          ? `Sidecar Studio v${st.currentVersion} · 更新与反馈`
+          : '检查 Sidecar Studio 更新与问题反馈';
     }
 
     if (!st || !state.updateModalOpen) return;
@@ -2786,6 +2941,11 @@
     } else {
       releaseLink.classList.add('is-hidden');
     }
+
+    const bugLink = $('feedbackBugLink');
+    if (bugLink) bugLink.href = buildIssueUrl('bug_report.yml');
+    const featLink = $('feedbackFeatLink');
+    if (featLink) featLink.href = buildIssueUrl('feature_request.yml');
 
     const changelogEl = $('updateChangelogBody');
     if (st.latest?.changelog) {
@@ -2882,6 +3042,7 @@
         const res = await apiFetch('/api/health', { method: 'GET' });
         if (res.ok) {
           const health = await res.json();
+          if (health?.success) state.healthSnapshot = health;
           const bootChanged = Boolean(state.bootId && health?.bootId && health.bootId !== state.bootId);
           const versionMatched = Boolean(targetVersion && health?.version === targetVersion);
           if (bootChanged || versionMatched) {
@@ -3072,8 +3233,29 @@
   $('updateCopyUrlBtn').addEventListener('click', () => {
     const url =
       state.updateStatus?.latest?.releaseUrl ||
-      `https://github.com/${state.updateStatus?.repo?.slug || 'burnerous/antigravity-sidecar-studio'}/releases/latest`;
+      `https://github.com/${getSafeRepoSlug()}/releases/latest`;
     copyText(url, '已复制 GitHub Release 链接');
+  });
+
+  $('feedbackCopyDiagBtn')?.addEventListener('click', async () => {
+    let freshHealth = null;
+    try {
+      const res = await getJson('/api/health');
+      if (res?.success) {
+        freshHealth = res;
+        state.healthSnapshot = res;
+        state.capabilities = res.converters || state.capabilities;
+        syncVendorHealthUi(res);
+      }
+    } catch {}
+    await copyText(
+      buildDiagnosticSummary(freshHealth),
+      '已复制脱敏环境诊断信息，可直接粘贴到 GitHub Issue'
+    );
+  });
+
+  $('feedbackCopyUrlBtn')?.addEventListener('click', () => {
+    copyText(buildIssueUrl('bug_report.yml'), '已复制 GitHub Bug 反馈链接');
   });
 
   $('updateAskAiBtn').addEventListener('click', async () => {
@@ -3186,6 +3368,7 @@
     void hydrateAppearanceFromServer();
     try {
       const health = await getJson('/api/health');
+      state.healthSnapshot = health;
       state.capabilities = health.converters || {};
       state.bootId = health.bootId || '';
       if (Number.isFinite(health?.generation)) {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import {
   closeSync,
@@ -27,11 +27,16 @@ import {
 } from 'node:fs';
 import { createServer as createHttpServer, request as httpRequest } from 'node:http';
 import { createRequire } from 'node:module';
-import { homedir, tmpdir } from 'node:os';
+import { homedir, release as osRelease, tmpdir } from 'node:os';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { deflateRawSync } from 'node:zlib';
 
+import {
+  assertSafeLocalOpenTarget,
+  buildLocalOpenCommand,
+  openFileWithDefaultApp,
+} from './lib/local-opener.mjs';
 import { OfficeConverter } from './lib/office-converter.mjs';
 import {
   CONV_ID_RE,
@@ -210,6 +215,7 @@ export function createStudioServer({
   updaterOptions,
   prepareForSelfUpdate,
   onRestart,
+  openLocalFile = openFileWithDefaultApp,
 } = {}) {
   const app = new SidecarApp();
   const security = new SecurityManager();
@@ -435,6 +441,10 @@ export function createStudioServer({
         status: 'ok',
         version: upd.currentVersion,
         installMode: upd.installMode,
+        nodeVersion: process.version,
+        platform: process.platform,
+        arch: process.arch,
+        osRelease: osRelease(),
         bootId,
         appDataDir,
         converters: caps,
@@ -1015,6 +1025,50 @@ export function createStudioServer({
     'POST'
   );
 
+  // POST /api/file/open-local
+  app.api(
+    '/api/file/open-local',
+    async (data) => {
+      try {
+        assertWorkspaceGen(data);
+        const convId = effectiveConvId();
+        const target = security.assertAllowedPath(data?.path || '', {
+          appDataDir,
+          convId,
+          mustExist: true,
+          expectFile: true,
+          allowBrain: true,
+        });
+        const brainDir = security.getBrainConvDir(appDataDir, convId);
+        let brainRoot = appDataDir ? resolve(appDataDir, 'brain') : '';
+        if (brainRoot) {
+          try {
+            brainRoot = realpathSync(brainRoot);
+          } catch {
+            // The brain directory is optional for workspace sources.
+          }
+        }
+        const brainSysGenDir = brainDir ? join(brainDir, '.system_generated') : '';
+        if (brainSysGenDir && isUnderRoot(target, brainSysGenDir)) {
+          throw makeHttpError(403, 'Access denied: cannot open files inside .system_generated directory');
+        }
+        if (brainRoot && isUnderRoot(target, brainRoot) && (!brainDir || !isUnderRoot(target, brainDir))) {
+          throw makeHttpError(403, 'Access denied: cannot open files from another conversation brain directory');
+        }
+        assertSafeLocalOpenTarget(target);
+        const result = await openLocalFile(target);
+        return jsonResponse(ResponseClass, {
+          success: true,
+          path: target,
+          mode: result?.mode || 'default',
+        });
+      } catch (err) {
+        return handleApiError(ResponseClass, err);
+      }
+    },
+    'POST'
+  );
+
   const handleDocConvert = async (data) => {
     try {
       assertWorkspaceGen(data);
@@ -1375,12 +1429,21 @@ async function runSelfTests() {
   process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN = token;
   process.env.ANTIGRAVITY_CONVERSATION_ID = convId;
 
+  let openLocalMode = 'default';
+  let openLocalError = null;
+  const openLocalCalls = [];
+
   const studio = createStudioServer({
     SidecarApp,
     Response: ResponseClass,
     appDataDir,
     cacheDir,
     studioDir: __dirname,
+    openLocalFile: async (targetPath) => {
+      openLocalCalls.push(targetPath);
+      if (openLocalError) throw openLocalError;
+      return { launched: true, mode: openLocalMode };
+    },
   });
 
   assert.equal(
@@ -1404,6 +1467,12 @@ async function runSelfTests() {
     assert.ok(homeHtml.includes('/preload.js'), 'index.html must include /preload.js');
     assert.ok(homeHtml.includes('id="wsVendorBanner"'), 'index.html must include #wsVendorBanner');
     assert.ok(homeHtml.includes('id="wsVendorReloadBtn"'), 'index.html must include #wsVendorReloadBtn');
+    assert.ok(homeHtml.includes('id="previewOpenLocalBtn"'), 'index.html must include #previewOpenLocalBtn');
+    assert.ok(
+      homeHtml.includes('title="使用本机的默认应用打开"'),
+      'index.html must expose local-open tooltip'
+    );
+    assert.ok(!homeHtml.includes('id="previewOpenNativeBtn"'), 'index.html must replace #previewOpenNativeBtn');
     const imageScript = homeHtml.indexOf('<script src="/previewers/image-viewer.js"></script>');
     const appScript = homeHtml.indexOf('<script src="/app.js"></script>');
     assert.ok(imageScript >= 0 && imageScript < appScript, 'image previewer must load before app.js');
@@ -1813,6 +1882,14 @@ async function runSelfTests() {
     assert.equal(rHealth.status, 200);
     const healthJson = await rHealth.json();
     assert.equal(healthJson.success, true);
+    assert.equal(healthJson.nodeVersion, process.version, 'Health should report Node.js version');
+    assert.equal(healthJson.platform, process.platform, 'Health should report platform');
+    assert.equal(healthJson.arch, process.arch, 'Health should report CPU arch');
+    assert.equal(
+      typeof healthJson.osRelease === 'string' && healthJson.osRelease.length > 0,
+      true,
+      'Health should report OS release'
+    );
     assert.equal(healthJson.vendorReady, true, 'Healthy studio must report vendorReady=true');
     assert.equal(healthJson.missingVendorCount, 0, 'Healthy studio must report 0 missing vendors');
     assert.deepEqual(healthJson.missingVendorAssets, [], 'Healthy studio must report empty missingVendorAssets');
@@ -2592,6 +2669,189 @@ async function runSelfTests() {
     assert.equal(deniedOtherConv.status, 403, 'save-as rejects images in other conversations');
     assert.equal(existsSync(join(otherConvDir, 'other_annotated.png')), false);
 
+    // 11b. Local file opener unit tests & POST /api/file/open-local route checks
+    {
+      for (const badPath of ['', '   ', 'README.md', 'C:\\tmp\\bad\0.txt']) {
+        assert.throws(
+          () => assertSafeLocalOpenTarget(badPath),
+          (err) => err?.status === 400
+        );
+      }
+      for (const blockedName of [
+        'C:\\tmp\\tool.exe',
+        'C:\\tmp\\TOOL.EXE',
+        'C:\\tmp\\run.bat',
+        'C:\\tmp\\run.cmd',
+        'C:\\tmp\\link.lnk',
+        'C:\\tmp\\script.vbs',
+        'C:\\tmp\\app.hta',
+        'C:\\tmp\\link.url',
+        '/tmp/run.command',
+        '/tmp/app.desktop',
+      ]) {
+        assert.throws(
+          () => assertSafeLocalOpenTarget(blockedName),
+          (err) => err?.status === 403
+        );
+      }
+      for (const safeName of [
+        sampleMd,
+        sampleDoc,
+        sampleVideo,
+        join(wsDir, 'cover.png'),
+        join(wsDir, 'script.ps1'),
+      ]) {
+        assert.equal(assertSafeLocalOpenTarget(safeName), safeName);
+      }
+
+      const trickyWinPath = "C:\\tmp\\R&D (v1) [2] $foo 'bar' 100% 中文.md";
+      const winPlan = buildLocalOpenCommand(trickyWinPath, {
+        platform: 'win32',
+        env: { SystemRoot: 'C:\\Windows' },
+      });
+      assert.equal(winPlan.env.SIDECAR_OPEN_TARGET, trickyWinPath);
+      assert.equal(winPlan.env.SIDECAR_OPEN_WORKDIR, 'C:\\tmp');
+      assert.equal(winPlan.detached, false);
+      assert.equal(winPlan.waitMode, 'exit');
+      assert.ok(winPlan.args.every((a) => !a.includes('R&D') && !a.includes('$foo')));
+      const encodedIdx = winPlan.args.indexOf('-EncodedCommand');
+      assert.ok(encodedIdx >= 0 && winPlan.args[encodedIdx + 1]);
+      const decodedScript = Buffer.from(winPlan.args[encodedIdx + 1], 'base64').toString('utf16le');
+      assert.ok(decodedScript.includes('ProcessStartInfo'));
+      assert.ok(decodedScript.includes('UseShellExecute = $true'));
+
+      const macPlan = buildLocalOpenCommand('/tmp/a & b.pdf', { platform: 'darwin', env: {} });
+      assert.equal(macPlan.command, '/usr/bin/open');
+      assert.deepEqual(macPlan.args, ['/tmp/a & b.pdf']);
+      assert.equal(macPlan.waitMode, 'exit');
+
+      const linuxPlan = buildLocalOpenCommand('/tmp/a & b.pdf', { platform: 'linux', env: {} });
+      assert.equal(linuxPlan.command, 'xdg-open');
+      assert.deepEqual(linuxPlan.args, ['/tmp/a & b.pdf']);
+      assert.equal(linuxPlan.detached, true);
+      assert.equal(linuxPlan.waitMode, 'grace');
+
+      const spawnedTestChildren = [];
+      const makeFakeSpawner = (inlineJs) => (_cmd, _args, opts) => {
+        const child = spawn(process.execPath, ['-e', inlineJs], {
+          ...opts,
+          detached: false,
+          windowsHide: true,
+        });
+        spawnedTestChildren.push(child);
+        return child;
+      };
+      try {
+        const resDefault = await openFileWithDefaultApp('/tmp/demo.md', {
+          platform: 'darwin',
+          spawnFn: makeFakeSpawner('process.exit(0);'),
+        });
+        assert.deepEqual(resDefault, { launched: true, mode: 'default' });
+
+        const resOpenWith = await openFileWithDefaultApp('C:\\tmp\\demo.xyz', {
+          platform: 'win32',
+          spawnFn: makeFakeSpawner("process.stdout.write('OPEN_AS\\n'); process.exit(0);"),
+        });
+        assert.deepEqual(resOpenWith, { launched: true, mode: 'open-with' });
+
+        await assert.rejects(
+          openFileWithDefaultApp('C:\\tmp\\demo.md', {
+            platform: 'win32',
+            spawnFn: makeFakeSpawner("process.stderr.write('No association\\n'); process.exit(1);"),
+          }),
+          /No association/
+        );
+
+        const startedAt = Date.now();
+        const resGrace = await openFileWithDefaultApp('/tmp/demo.md', {
+          platform: 'linux',
+          graceMs: 80,
+          spawnFn: makeFakeSpawner('setTimeout(() => process.exit(0), 5000);'),
+        });
+        assert.deepEqual(resGrace, { launched: true, mode: 'default' });
+        assert.ok(Date.now() - startedAt < 1000, 'grace mode should resolve without waiting for GUI exit');
+      } finally {
+        for (const c of spawnedTestChildren) {
+          try {
+            if (!c.killed) c.kill();
+          } catch {}
+        }
+      }
+
+      if (process.platform === 'win32') {
+        await assert.rejects(
+          openFileWithDefaultApp(join(tmpRoot, 'definitely-missing-file.txt')),
+          (err) => typeof err?.message === 'string' && err.message.trim().length > 0
+        );
+      }
+
+      const openLocal = (body = {}, auth = true, method = 'POST') =>
+        fetch(`${base}/api/file/open-local`, {
+          method,
+          headers: {
+            ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
+            ...(auth ? { 'X-Sidecar-Token': token } : {}),
+          },
+          ...(method === 'POST' ? { body: JSON.stringify(body) } : {}),
+        });
+
+      assert.equal((await openLocal({ path: sampleMd }, false)).status, 401, 'open-local requires token');
+      assert.equal((await openLocal({}, true, 'GET')).status, 405, 'open-local rejects GET');
+      assert.equal(
+        (await openLocal({ path: sampleMd, workspaceGen: curGen - 1 })).status,
+        409,
+        'open-local rejects stale workspaceGen'
+      );
+      assert.equal((await openLocal({ workspaceGen: curGen })).status, 400);
+      assert.equal((await openLocal({ path: wsDir, workspaceGen: curGen })).status, 400);
+      assert.equal(
+        (await openLocal({ path: join(wsDir, 'does-not-exist.md'), workspaceGen: curGen })).status,
+        404
+      );
+      assert.equal((await openLocal({ path: escapePath, workspaceGen: curGen })).status, 403);
+
+      const blockedBat = join(wsDir, 'run.bat');
+      const blockedExe = join(wsDir, 'tool.exe');
+      writeFileSync(blockedBat, '@echo off\n', 'utf8');
+      writeFileSync(blockedExe, Buffer.from('MZ'));
+      assert.equal((await openLocal({ path: blockedBat, workspaceGen: curGen })).status, 403);
+      assert.equal((await openLocal({ path: blockedExe, workspaceGen: curGen })).status, 403);
+      assert.equal((await openLocal({ path: trPath, workspaceGen: curGen })).status, 403);
+      assert.equal((await openLocal({ path: otherConvImg, workspaceGen: curGen })).status, 403);
+      assert.equal(openLocalCalls.length, 0, 'blocked requests must never invoke openLocalFile');
+
+      const brainArtifact = join(brainDir, 'artifact.md');
+      writeFileSync(brainArtifact, '# Artifact\n', 'utf8');
+      for (const target of [brainArtifact, sampleMd, sampleDoc, sampleVideo]) {
+        const rOpen = await openLocal({ path: target, workspaceGen: curGen });
+        assert.equal(rOpen.status, 200);
+        const rJson = await rOpen.json();
+        assert.equal(rJson.success, true);
+        assert.equal(rJson.mode, 'default');
+        assert.equal(rJson.path, realpathSync(target));
+      }
+      assert.deepEqual(openLocalCalls, [
+        realpathSync(brainArtifact),
+        realpathSync(sampleMd),
+        realpathSync(sampleDoc),
+        realpathSync(sampleVideo),
+      ]);
+
+      openLocalMode = 'open-with';
+      const rOpenWith = await openLocal({ path: sampleMd, workspaceGen: curGen });
+      assert.equal(rOpenWith.status, 200);
+      assert.equal((await rOpenWith.json()).mode, 'open-with');
+      openLocalMode = 'default';
+
+      openLocalError = new Error('模拟启动失败');
+      const rOpenErr = await openLocal({ path: sampleMd, workspaceGen: curGen });
+      assert.equal(rOpenErr.status, 500);
+      const rErrJson = await rOpenErr.json();
+      assert.equal(rErrJson.success, false);
+      assert.match(rErrJson.error, /模拟启动失败/);
+      openLocalError = null;
+    }
+
     const overlappingWorkspace = studio.security.registerWorkspaceUris([pathToFileURL(appDataDir).href]);
     assert.equal(overlappingWorkspace.roots.length, 1);
     const deniedInOverlappingRoot = await saveAs({
@@ -2601,6 +2861,22 @@ async function runSelfTests() {
     });
     assert.equal(deniedInOverlappingRoot.status, 403, 'a workspace root cannot grant access to another conversation');
     assert.equal(existsSync(join(otherConvDir, 'other_annotated.png')), false);
+    const deniedOpenLocalInOverlappingRoot = await fetch(`${base}/api/file/open-local`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Sidecar-Token': token,
+      },
+      body: JSON.stringify({
+        path: otherConvImg,
+        workspaceGen: overlappingWorkspace.generation,
+      }),
+    });
+    assert.equal(
+      deniedOpenLocalInOverlappingRoot.status,
+      403,
+      'open-local must also deny other conversations under overlapping workspace root'
+    );
 
     assert.equal(typeof healthJson.version, 'string', 'health exposes version');
     assert.ok(healthJson.bootId, 'health exposes bootId');
@@ -3313,6 +3589,7 @@ if (isMain) {
     const watchTargets = [
       __filename,
       join(__dirname, 'lib', 'security.mjs'),
+      join(__dirname, 'lib', 'local-opener.mjs'),
       join(__dirname, 'lib', 'static-registry.mjs'),
       join(__dirname, 'lib', 'workspace.mjs'),
       join(__dirname, 'lib', 'office-converter.mjs'),

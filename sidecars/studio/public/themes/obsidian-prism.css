@@ -1148,7 +1148,7 @@
   background: var(--prism-card-sheen) var(--ws-card);
 }
 
-:root[data-skin="prism"] :is(.ws-staged-card, .ws-update-summary) {
+:root[data-skin="prism"] :is(.ws-staged-card, .ws-update-summary, .ws-update-feedback) {
   background: var(--prism-card-sheen) var(--ws-card);
   box-shadow: var(--prism-top-edge);
 }

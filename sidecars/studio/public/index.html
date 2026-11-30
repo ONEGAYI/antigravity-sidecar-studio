@@ -114,7 +114,7 @@
         <button id="appearanceBtn" class="ws-icon-btn ws-appearance-btn" type="button" title="切换工作台外观风格" aria-label="外观风格" aria-controls="appearancePopover" aria-haspopup="dialog" aria-expanded="false">
           <span class="ws-chip-icon" data-ws-icon="ui-appearance" data-size="14"></span>
         </button>
-        <button id="updateCenterBtn" class="ws-icon-btn ws-update-btn" type="button" title="检查 Sidecar Studio 更新" aria-label="检查更新" aria-haspopup="dialog" aria-expanded="false">
+        <button id="updateCenterBtn" class="ws-icon-btn ws-update-btn" type="button" title="检查 Sidecar Studio 更新与问题反馈" aria-label="检查更新与问题反馈" aria-haspopup="dialog" aria-expanded="false">
           <span class="ws-chip-icon" data-ws-icon="ui-update" data-size="14"></span>
           <span id="updateDot" class="ws-update-dot is-hidden" aria-hidden="true"></span>
         </button>
@@ -214,7 +214,7 @@
               </svg>
             </button>
             <button id="previewLocateTreeBtn" class="ws-btn-ghost" type="button" title="在左侧文件树中展开目录并高亮定位当前文件">定位文件</button>
-            <button id="previewOpenNativeBtn" class="ws-btn-ghost" type="button" title="在 Antigravity 原生标签页中打开">原生打开</button>
+            <button id="previewOpenLocalBtn" class="ws-btn-ghost" type="button" title="使用本机的默认应用打开">本地打开</button>
             <button id="previewSendPathBtn" class="ws-btn-ghost" type="button" title="将此文件路径发送给当前对话">发路径</button>
           </div>
         </div>
@@ -421,7 +421,7 @@
         <div class="ws-modal-header">
           <h4 id="updateModalTitle">
             <span data-ws-icon="ui-update" data-size="15"></span>
-            <span>Sidecar Studio 更新</span>
+            <span>Sidecar Studio 更新与反馈</span>
             <span id="updateCurrentBadge" class="ws-update-ver-pill">v—</span>
           </h4>
           <button id="updateModalClose" class="ws-icon-btn ws-btn-sm" type="button" aria-label="关闭">&times;</button>
@@ -483,6 +483,22 @@
               </div>
             </div>
           </details>
+
+          <div id="updateFeedbackCard" class="ws-update-feedback">
+            <div class="ws-update-feedback-head">
+              <span class="ws-update-feedback-title">
+                <span data-ws-icon="ui-feedback" data-size="13"></span>
+                <span>问题反馈与诊断</span>
+              </span>
+              <span class="ws-update-feedback-hint">自动脱敏，不含本机路径与用户名</span>
+            </div>
+            <div class="ws-update-feedback-actions">
+              <button id="feedbackCopyDiagBtn" class="ws-btn-ghost" type="button"><span data-ws-icon="ui-copy" data-size="12"></span><span>复制诊断信息</span></button>
+              <a id="feedbackBugLink" class="ws-btn-ghost ws-update-feedback-link" href="https://github.com/burnerous/antigravity-sidecar-studio/issues/new?template=bug_report.yml" target="_blank" rel="noopener noreferrer"><span data-ws-icon="ui-external" data-size="12"></span><span>反馈 Bug</span></a>
+              <a id="feedbackFeatLink" class="ws-btn-ghost ws-update-feedback-link" href="https://github.com/burnerous/antigravity-sidecar-studio/issues/new?template=feature_request.yml" target="_blank" rel="noopener noreferrer"><span data-ws-icon="ui-external" data-size="12"></span><span>功能建议</span></a>
+              <button id="feedbackCopyUrlBtn" class="ws-btn-ghost" type="button" title="若侧边栏无法直接打开外链，可复制 GitHub Bug 反馈地址到浏览器"><span data-ws-icon="ui-copy" data-size="12"></span><span>复制反馈链接</span></button>
+            </div>
+          </div>
         </div>
 
         <div class="ws-modal-footer ws-update-footer">

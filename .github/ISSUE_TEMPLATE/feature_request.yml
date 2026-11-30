@@ -1,0 +1,27 @@
+name: 功能建议 (Feature Request)
+description: 为 Sidecar Studio 提出新格式支持、交互优化或能力建议
+title: "[Feat] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 使用场景
+      description: 你在用 Antigravity 配合文档处理什么任务时遇到了需求？
+      placeholder: 例如：审阅长篇 PDF 论文时，希望能把多处批注与页码一起导出...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为
+      description: 希望 Sidecar Studio 增加什么能力或交互体验？
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充说明（可选）
+      description: 如有参考效果、格式规范或相关样例欢迎补充。

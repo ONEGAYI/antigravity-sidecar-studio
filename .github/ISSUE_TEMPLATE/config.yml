@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 常见问题与安装排查 (README FAQ)
+    url: https://github.com/burnerous/antigravity-sidecar-studio#常见问题
+    about: 安装后侧边栏不显示、离线依赖或 Office 转换引擎相关常见疑问
+  - name: 查看最新版本 (GitHub Releases)
+    url: https://github.com/burnerous/antigravity-sidecar-studio/releases/latest
+    about: 下载最新离线整合包或核对版本更新说明

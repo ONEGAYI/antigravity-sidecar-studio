@@ -71,7 +71,7 @@
         if (video.paused || video.ended) await video.play();
         else video.pause();
       } catch {
-        if (live()) showToast?.('暂时无法播放视频，请重试或使用「原生打开」');
+        if (live()) showToast?.('暂时无法播放视频，请重试或使用「本地打开」');
       }
     }
     const playButton = button('播放', togglePlayback);
@@ -148,7 +148,7 @@
       card.setAttribute('role', 'status');
       card.append(
         element('strong', '', '视频加载或解码失败'),
-        element('p', '', '文件可能无法访问，或使用了当前浏览器不支持的编码（如 HEVC/H.265）。请点击上方「原生打开」尝试播放。')
+        element('p', '', '文件可能无法访问，或使用了当前浏览器不支持的编码（如 HEVC/H.265）。请点击上方「本地打开」使用本机默认应用尝试播放。')
       );
       frame.querySelector('.ws-video-error')?.remove();
       frame.append(card);
