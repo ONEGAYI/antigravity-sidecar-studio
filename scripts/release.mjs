@@ -327,28 +327,25 @@ if ($bad -ne 0 -or $hasManifest -ne 1) {
 function buildReleaseNotes({ version, tag, userNotes, zipName, zipBytes, sha256, testSummary }) {
   const mib = (zipBytes / (1024 * 1024)).toFixed(2);
   const changelogSection = userNotes
-    ? `### 📝 更新内容\n\n${userNotes}\n`
-    : `### 📝 更新内容\n\n- 发布 Sidecar Studio ${tag} 维护更新。\n`;
+    ? `### 更新内容\n\n${userNotes}\n`
+    : `### 更新内容\n\n- 发布 Sidecar Studio ${tag} 维护更新。\n`;
 
-  return `## Sidecar Studio (\`antigravity-sidecar-studio\`) ${tag}
-
-${changelogSection}
+  return `${changelogSection}
 ---
 
-### 📦 开箱即用离线整合包（推荐大多数用户下载）
+### 离线整合包
 
-附件 \`${zipName}\` 已预先打包全部纯 JS 离线前端依赖（跨 **Windows / macOS / Linux** 通用，免 \`npm install\`）：
+附件 \`${zipName}\` 已打包全部纯 JS 离线依赖，支持 Windows / macOS / Linux，解压即用，无需执行 \`npm install\`（本机需安装 Node.js \`>= 20.0.0\`）：
 
-1. 下载下方资产：\`${zipName}\`
-2. 解压至 Antigravity 全局插件目录：
+1. 下载 \`${zipName}\` 并解压至 Antigravity 全局插件目录：
    - **Windows**：\`%USERPROFILE%\\.gemini\\config\\plugins\\\`
    - **macOS / Linux**：\`~/.gemini/config/plugins/\`
-3. 确保解压后的结构为 \`.../.gemini/config/plugins/antigravity-sidecar-studio/plugin.json\`（仅一层同名目录），本机需有 **Node.js \`>= 20.0.0\`**。
-4. 打开或重启 Antigravity，在插件管理确认 **\`Sidecar Studio\`** 已启用即可。
+2. 确认目录层级为 \`.../.gemini/config/plugins/antigravity-sidecar-studio/plugin.json\`（仅一层同名目录）。
+3. 打开或重启 Antigravity，在插件管理中确认 \`Sidecar Studio\` 已启用。
 
 ---
 
-### 🔐 离线包校验信息
+### 校验信息
 
 - **版本**：\`${version}\` (\`${tag}\`)
 - **文件名**：\`${zipName}\`
@@ -515,7 +512,7 @@ async function main() {
       ],
       { capture: true }
     );
-    console.log(`\n🎉 发版成功！Release 页面：${releaseUrl}\n`);
+    console.log(`\n发版完成，Release 页面：${releaseUrl}\n`);
   } finally {
     rmSync(tempRoot, { recursive: true, force: true });
   }
