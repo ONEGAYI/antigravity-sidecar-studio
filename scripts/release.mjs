@@ -15,6 +15,7 @@ import {
 import { tmpdir, userInfo } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildReleaseNotes } from './release-notes.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -258,15 +259,20 @@ function syncVersionFiles(version, tag) {
     writeFileSync(lockPath, `${JSON.stringify(lock, null, 2)}\n`, 'utf8');
   }
 
-  const readmePath = join(REPO_ROOT, 'README.md');
-  let readme = readFileSync(readmePath, 'utf8');
-  readme = readme.replace(/Release-v[0-9A-Za-z._-]+-3b82f6/g, `Release-${tag}-3b82f6`);
-  readme = readme.replace(
-    /antigravity-sidecar-studio-v[0-9A-Za-z._-]+-offline\.zip/g,
-    `antigravity-sidecar-studio-${tag}-offline.zip`
-  );
-  writeFileSync(readmePath, readme, 'utf8');
-  console.log('  ✓ 已更新 plugin.json, package.json, package-lock.json, README.md');
+  const syncedReadmes = [];
+  for (const readmeName of ['README.md', 'README.en.md']) {
+    const readmePath = join(REPO_ROOT, readmeName);
+    if (!existsSync(readmePath)) continue;
+    let readme = readFileSync(readmePath, 'utf8');
+    readme = readme.replace(/Release-v[0-9A-Za-z._-]+-3b82f6/g, `Release-${tag}-3b82f6`);
+    readme = readme.replace(
+      /antigravity-sidecar-studio-v[0-9A-Za-z._-]+-offline\.zip/g,
+      `antigravity-sidecar-studio-${tag}-offline.zip`
+    );
+    writeFileSync(readmePath, readme, 'utf8');
+    syncedReadmes.push(readmeName);
+  }
+  console.log(`  ✓ 已更新 plugin.json, package.json, package-lock.json, ${syncedReadmes.join(', ')}`);
 }
 
 function createCrossPlatformZip(stageParent, pluginFolderName, zipPath) {
@@ -322,37 +328,6 @@ if ($bad -ne 0 -or $hasManifest -ne 1) {
     fail(`无效的 zip 结构: backslashes=${backslashes}, hasManifest=${hasManifest}`);
   }
   return { total: lines.length, backslashes, hasManifest };
-}
-
-function buildReleaseNotes({ version, tag, userNotes, zipName, zipBytes, sha256, testSummary }) {
-  const mib = (zipBytes / (1024 * 1024)).toFixed(2);
-  const changelogSection = userNotes
-    ? `### 更新内容\n\n${userNotes}\n`
-    : `### 更新内容\n\n- 发布 Sidecar Studio ${tag} 维护更新。\n`;
-
-  return `${changelogSection}
----
-
-### 离线整合包
-
-附件 \`${zipName}\` 已打包全部纯 JS 离线依赖，支持 Windows / macOS / Linux，解压即用，无需执行 \`npm install\`（本机需安装 Node.js \`>= 20.0.0\`）：
-
-1. 下载 \`${zipName}\` 并解压至 Antigravity 全局插件目录：
-   - **Windows**：\`%USERPROFILE%\\.gemini\\config\\plugins\\\`
-   - **macOS / Linux**：\`~/.gemini/config/plugins/\`
-2. 确认目录层级为 \`.../.gemini/config/plugins/antigravity-sidecar-studio/plugin.json\`（仅一层同名目录）。
-3. 打开或重启 Antigravity，在插件管理中确认 \`Sidecar Studio\` 已启用。
-
----
-
-### 校验信息
-
-- **版本**：\`${version}\` (\`${tag}\`)
-- **文件名**：\`${zipName}\`
-- **大小**：\`${mib} MiB\` (\`${zipBytes.toLocaleString('en-US')} bytes\`)
-- **SHA-256**：\`${sha256}\`
-- **自测结果**：\`${testSummary}\`
-`;
 }
 
 async function main() {
@@ -436,8 +411,10 @@ async function main() {
 
     console.log(`[5/6] 在临时目录打包跨平台离线 zip (${zipName})...`);
     mkdirSync(stagePlugin, { recursive: true });
-    for (const fileName of ['plugin.json', 'LICENSE', 'README.md']) {
-      cpSync(join(REPO_ROOT, fileName), join(stagePlugin, fileName));
+    for (const fileName of ['plugin.json', 'LICENSE', 'README.md', 'README.en.md', 'CHANGELOG.md', 'CHANGELOG.en.md']) {
+      if (existsSync(join(REPO_ROOT, fileName))) {
+        cpSync(join(REPO_ROOT, fileName), join(stagePlugin, fileName));
+      }
     }
     if (dryRun) {
       // Reflect candidate version inside staged plugin.json for realistic manifest verification

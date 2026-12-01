@@ -1,0 +1,134 @@
+# 更新日志
+
+**简体中文** · [English](./CHANGELOG.en.md) · [返回 README](./README.md) · [GitHub Releases](https://github.com/burnerous/antigravity-sidecar-studio/releases)
+
+本文件记录 Sidecar Studio（`antigravity-sidecar-studio`）所有正式版本的主要变更。各版本离线整合包与 SHA-256 校验信息请前往对应的 [GitHub Releases](https://github.com/burnerous/antigravity-sidecar-studio/releases) 页面获取。
+
+## [v1.5.5](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.5) (2026-12-01)
+
+- **界面中英文切换（Issue #3）**：
+  - 原「外观风格」弹窗升级为「外观与语言 / Appearance & Language」，新增 `跟随系统 (Auto)` / `简体中文` / `English` 三档，默认 `Auto`。
+  - `Auto` 模式读取 `navigator.language`：`zh` 开头显示简体中文，其余回落英文；选择保存在 `localStorage`（`ws-studio-language`），切换后自动重载页面，`<html lang>` 同步更新。
+  - 零依赖、同步加载的 `i18n.js` 配合按模块拆分的中/英词典（约 600 条词条一一对应），覆盖顶栏、文件树、预览工具栏、6 类文档/媒体预览器、更新与反馈弹窗及对话轨迹视图。
+- **英文版 Agent 规则（Issue #3）**：`rules/AGENTS.md` 改写为英文，并要求 Agent 按当前对话语言输出预览胶囊文本（中文对话输出「在 Sidecar Studio 中打开 <文件名>」，英文对话输出 `Open <filename> in Sidecar Studio`）。
+- **内部整理**：前端公共工具抽取至 `public/shared.js`；后端合并重复的路径判断与 base64 解析逻辑；新增单文件体积检查脚本 `scripts/check-file-size.mjs`。
+
+## [v1.5.4](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.4) (2026-11-30)
+
+- **全局 Aux Pane 跨对话与对话选择修复（Issue #2）**：
+  - 全局模式下优先采纳合法且存在的请求参数 `conversationId`，否则回退本地对话发现；宿主绑定对话 ID 时继续严格锁定，防止参数越权。
+  - 新增全局模式跨对话 `brain/<UUID>/` 产物只读预览支持（硬性排除 `.system_generated/`，且写操作与本机默认应用打开继续保持严格隔离）。
+- **工作区外文件人工确认只读预览（Issue #2）**：
+  - 未授权的工作区外路径默认保持 `403` 安全拦截；对受支持的文件类型与非敏感路径，预览区会展示完整路径与「仅本次会话只读预览」内联确认卡片。
+  - 用户手动点击确认后，前端携带 `X-Sidecar-Token` 调用 `POST /api/file/allow-preview` 将单个文件加入会话级 LRU 白名单（上限 32 个文件），顶栏显示「工作区外 · 只读」徽章并禁用编辑、保存与「本地打开」。
+- **深链解码与后端错误详情透传（Issue #2）**：
+  - 修复 `parseDeepLinkFileParam` 对 `URLSearchParams` 已解码路径重复调用 `decodeURIComponent` 的问题，保留普通路径中的字面 `%20` 与 `#`（仅剥离 `#L...` 行号锚点）。
+  - 统一 `app.js` 与全部 6 个文档/媒体预览器（`text` / `docx` / `xlsx` / `pptx` / `pdf` / `image`）在非 `2xx` 响应时解析并展示后端 JSON `error` 详情。
+
+## [v1.5.3](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.3) (2026-11-30)
+
+- **预览栏「本地打开」**：将顶部预览栏「原生打开」更改为「本地打开」（悬停提示「使用本机的默认应用打开」），新增跨平台接口 `POST /api/file/open-local` 与 `sidecars/studio/lib/local-opener.mjs`（Windows 使用 `ProcessStartInfo` 并在未关联扩展名时自动回退系统「打开方式」，macOS 使用 `/usr/bin/open`，Linux 使用 `xdg-open`），无 Shell 字符串拼接，具备 Token 鉴权、工作区与当前会话 `brain` 边界校验以及可执行/快捷方式后缀拦截；同步更新视频解码失败与缺依赖卡片提示，同时保留文件树内的 Antigravity 原生标签页打开入口。
+- **应用内问题反馈与脱敏诊断**：在右上角「更新与反馈」弹窗新增「问题反馈与诊断」卡片，支持一键复制自动脱敏的运行环境摘要（含插件版本、安装模式、OS/Node 版本与本地转换引擎状态，不含本机路径与用户名）及直达反馈入口；同步升级仓库 GitHub Issue 模板为结构化 YAML 表单（`bug_report.yml` / `feature_request.yml` / `config.yml`）。
+
+## [v1.5.2](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.2) (2026-11-28)
+
+- **离线依赖路由自愈**：`static-registry.mjs` 无条件注册固定白名单 `/vendor/*` 路由，并为 `pdf.js` 静态资源目录增加安全动态兜底（含路径遍历与符号链接防护）。首次启动缺少 `sidecars/studio/node_modules/` 后再补装依赖，无需重启 Antigravity 即可正常加载资源。
+- **缺依赖诊断提示与友好报错**：`/api/health` 新增脱敏依赖状态字段（`vendorReady` / `missingVendorCount` / `missingVendorAssets`）；各文档预览器（Word / Excel / PPT / PDF / Markdown）前置拦截缺失全局库，统一弹出中文诊断卡片（支持一键「复制修复命令」与「重载面板」），不再暴露 `Cannot read properties of undefined (reading 'renderAsync')` 原始异常。
+- **智能刷新与恢复自动重载**：运行期间检测到依赖补齐后自动执行一次防循环重载；点击右上角全局刷新或预览区刷新时会比对后端 `bootId` 与依赖就绪状态，若检测到后台热重启或依赖就绪则执行完整页面重载（存在未保存修改时提供内联确认），避免手动或命令行更新后前后端状态不同步。
+
+## [v1.5.1](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.1) (2026-11-28)
+
+- **光学棱镜主题微交互与过渡动效（仅作用于光学棱镜系列）**：
+  - 新增离线动效模块 `prism-motion.js`，覆盖光学棱镜全部 4 套色板及自动模式，为主导航标签、文档预览模式分段控件与对话轨迹筛选条提供弹性滑动高亮指示条（支持跨 DOM 重建保留几何位置）。
+  - 为顶部按钮、文档标签、表格工作表标签及菜单控件加入按压回弹效果，并补充刷新图标 360° 旋转、外观按钮 45° 展开与切肤高光、更新提醒呼吸态及计数徽章微跳动反馈。
+  - 弹出面板、右键菜单、划词悬浮条、模态框与居中提示支持防竞态进出场过渡，工作台与对话轨迹切换加入方向交叉淡入；全面遵循「减弱弹簧动效」开关与系统 `prefers-reduced-motion` 设置。
+- **左侧文件树侧滑展开与收起**：
+  - 宽屏分栏与窄屏抽屉统一为平滑侧滑过渡，拖拽分割条调整宽度时自动暂停过渡以保持跟手；收起时同步维护 `aria-expanded`、`aria-hidden` 与 `inert` 焦点隔离。
+- **顶部「关闭全部」长按防误触确认**：
+  - 参考 UI Moments `hold-confirm`（MIT），将标签栏「关闭全部」由单击立即执行调整为 `1100ms` 长按进度填充确认：轻点提示「长按以关闭全部」，临近完成时文字轻微提示，提前松手回退进度，按满后转为完成态并关闭全部标签。
+  - 支持鼠标、触屏及键盘长按 `Space` / `Enter`，兼容减弱动效模式，并补充 `WSPrismMotion` 与 `bindHoldConfirm` 单元测试。
+
+## [v1.5.0](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.0) (2026-11-28)
+
+- **内置光学棱镜外观主题引擎（MIT 原创、完全离线）**：
+  - 顶栏新增「外观风格」弹出面板，支持在「原生默认」、「光学棱镜 · 自动」及四套离线色板间切换：深曜黑（`Obsidian Dark`）、暖炭灰（`Warm Charcoal`）、日光晶白（`Daylight Crystal`）与暖雪花石（`Warm Alabaster`），并附带「减弱弹簧动效」开关。
+  - 深曜黑采用与 Antigravity 主窗口一致的中性黑曜石（`#09090b`）和磨砂石墨控制栏，配合 1px 顶部高光、白色主按钮与高对比度语义色。
+  - 区分外壳视觉与文档保真：Word / PDF / PPT 纸面保持纯白 `#ffffff` 不偏色；Markdown、代码语法高亮极性（自动切换 `hljs-dark.css` / `hljs-light.css`）、Excel 表格与对话轨迹卡片适配主题风格；长列表卡片禁用 `backdrop-filter` 以保证滚动流畅。
+  - 采用 `<head>` 同步读取 `localStorage` 防止启动闪烁，并结合后端 `GET/POST /api/ui/prefs`（`ui-prefs.json` 严格白名单原子写入）双层持久化，跨端口或升级不丢失偏好。
+- **MP4 视频原生离线预览**：
+  - 新增本地 HTTP Byte-Range 流式端点 `/api/file/stream`（支持 `200`/`206`/`416` 分片拖拽、`HEAD` 请求以及严格路径与 `.mp4` 扩展名隔离头）。
+  - 驱动原生 HTML5 `<video>` 播放，支持倍速调节（`0.5x`–`2x`）、循环与静音、快捷键控制、切换标签状态恢复，以及一键「引用时间点」发送给 AI。
+
+## [v1.4.1](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.4.1) (2026-11-26)
+
+- **支持 `sidecar://` 深链直达指定文件预览**：
+  - 完善前端 `?file=` 参数解析（`parseDeepLinkFileParam` / `openDeepLinkFile`），兼容 Windows 路径、`file:///C:/...`、`file:///Users/...`、URL 编码的中文/空格/括号/`#`、`#L10-L20` 行号锚点清理以及相对路径与工作区路径映射，覆盖 Office、PDF、Markdown、图片与代码文件。
+  - 打开深链后使用 `history.replaceState` 清理 `file` / `uri` / `path` 查询参数（保留 `conversationId`），并监听 `popstate` 支持同页内切链跳转。
+- **修复深链打开误报「已自动刷新」**：
+  - 修复 `openFilePreview` 初始化文件签名时的 `workspaceGen` 竞态及 `pollActiveFileStat` 空签名兜底逻辑，避免首次加载后 2 秒内误触发重载与「已自动刷新」提示；同时在 `pollProducedDocs` 中避免首屏深链被自动轮询切走。
+- **扩展支持后缀与交付规则**：
+  - 在 `sidecar.json` 的 `file_extensions` 中补充 `.md` 与 `.csv`。
+  - 更新 `rules/AGENTS.md` 与 `skills/sidecar-studio/SKILL.md`，在交付 `.docx`、`.xlsx`、`.xls`、`.csv`、`.pptx`、`.pdf`、`.md` 及常见图片时附带直达文件预览的 `sidecar://` 链接。
+
+## [v1.4.0](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.4.0) (2026-11-25)
+
+- **新增应用内「更新中心」**：
+  - 侧边栏顶栏新增更新中心入口与新版本绿点提醒，支持启动后每 6 小时静默检查，升级重启后展示「已更新至 vX.Y.Z」提示。
+  - 更新中心弹窗支持当前/最新版本对比、Markdown 更新日志安全渲染、未保存编辑内联确认、实时下载/解压进度条与自动重连刷新；高级选项支持开关自动检查、配置可选 HTTPS 镜像前缀、复制终端命令或发送给 AI 协助升级。
+- **双模式安全升级引擎（离线整合包 / Git 源码）**：
+  - **离线整合包模式**：强制 HTTPS 与 GitHub 官方域名白名单（逐跳校验重定向）、SHA-256 完整性校验、纯 Node 零依赖 Central Directory ZIP 安全解压（拦截 Zip-Slip、符号链接与 Zip Bomb）；`package-lock.json` 未变更时跳过 `node_modules` 替换；按 `server.mjs` 倒数第二、`plugin.json` 最后落盘，任意步骤或语法校验失败时自动回滚。
+  - **Git 源码模式**：仅允许在干净的 `main` 分支执行 `git fetch --tags origin && git pull --ff-only origin main`（按需运行 `npm ci`），存在未提交改动或非 `main` 分支时拦截并提示。
+  - **网络代理与镜像约束**：默认遵循 `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY`；启用自定义 HTTPS 镜像前缀时强制要求具备官方 SHA-256 校验值。
+- **对话内 CLI 与 `SHA256SUMS.txt` 发布联动**：
+  - 新增 `sidecars/studio/scripts/update.mjs`（支持 `--check` / `--apply` / `--force` / `--mirror` / `--json`）并更新 `skills/sidecar-studio/SKILL.md`，支持直接在对话中检查和升级插件。
+  - 发版脚本 `scripts/release.mjs` 同步生成并上传 `SHA256SUMS.txt`，配合 GitHub API 限流时的 302 重定向降级通道保障校验可用。
+
+## [v1.3.0](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.3.0) (2026-11-25)
+
+- **新增 Markdown「预览直编」模式**：
+  - **区块级原地无损编辑**：在预览排版下点击任意标题、段落、列表、引用、表格或代码块即可就地编辑，保留原有字号与字体风格，未编辑区域保持渲染排版与字节无损；在默认「排版预览」中双击任意段落可直接进入「预览直编」并定位到该块。
+  - **任务清单直接勾选**：点击 `- [ ]` / `- [x]` 复选框可直接切换状态并触发自动保存。
+  - **快捷格式条与输入体验**：活动块提供 `B` / `I` / `` ` `` / `H2` / `H3` / `列表` / `引用` / `+ 插块` / `删除` / `完成` 工具条，支持 `Ctrl/Cmd+B/I/E`、`Ctrl/Cmd+S`、`Tab` 缩进、首尾行 `↑` / `↓` 跨块跳转以及原生中文输入法（IME）组合；通过 `marked.lexer` 偏移映射保留原始 `\r\n` / `\n`、UTF-8 BOM 与文档引用链接定义。
+- **内置「待发批注」暂存篮与沙箱清空修复**：
+  - 修复此前点击「暂存为批注」无法在侧边栏叠加多条记录的问题：改为由 Sidecar Studio 原生维护按会话隔离、支持 `localStorage` 持久化的待发批注队列，划词或选表后可跨文档叠加多条记录并实时更新顶栏计数。
+  - 点击右上角「待发批注」可展开浮层查看引用原文、跳转至对应文件、内联改写批注、单条删除、复制全部，或补充整体要求后一键合并发送给 AI（发送失败时自动保留队列）。
+  - 修复沙箱 `<iframe>` 拦截 `window.confirm()` 导致「清空」按钮无响应的问题，改为按钮内联二次确认（点击「清空」后 3 秒内点击「确认清空?」）。
+
+## [v1.2.0](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.2.0) (2026-11-24)
+
+- **新增离线图片标注与编辑预览器（`image-viewer.js`）**：
+  - 采用独立三层非破坏性画布与底部悬浮工具栏，完全离线运行。
+  - **标注工具**：支持画笔、矩形框、椭圆圈、箭头、画布内联文字与马赛克打码，提供 6 色色板与 4 档线宽。
+  - **区域评论图钉**：支持点击或框选放置 `#1` / `#2` 等可拖拽图钉，并支持内联输入批注。
+  - **双模式擦除**：支持「擦除标注」（不修改原图）与「像素擦除」（透明擦除，搭配棋盘格预览）。
+  - **裁剪、缩放与旋转**：支持 8 手柄自由裁剪及 `1:1` / `16:9` / `4:3` 比例裁剪、锁定比例宽高缩放、90° 旋转及水平/垂直翻转。
+  - **保存与发给 AI**：支持 `Ctrl+Z` / `Ctrl+Shift+Z` 撤销重做、`Ctrl+滚轮` 缩放与 `空格+拖拽` 平移；支持覆盖原图（自动保护 `.svg` / `.gif` / `.bmp` / `.ico`）、另存为 PNG 副本、复制到剪贴板，以及一键将标注图保存至原图同目录并携带 `#N` 坐标批注发送给当前对话。
+- **新增 `POST /api/file/save-as` 安全另存接口**：
+  - 严格校验 `.png` / `.jpg` / `.jpeg` / `.webp` 扩展名白名单、单层文件名与符号链接安全，支持同目录原子写入与重名自动顺延；放行当前会话 `brain/` 产物图同目录另存，并禁止访问 `.system_generated/` 及跨会话目录（附带完整回归自测）。
+
+## [v1.1.0](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.1.0) (2026-11-23)
+
+- **标签栏交互增强**：
+  - 标签栏右侧新增「关闭全部」按钮（无标签时自动隐藏，关闭前校验未保存修改防止误丢）。
+  - 新增已打开标签速查与实时过滤下拉面板（显示数量徽标，支持按文件名或相对路径过滤、回车跳转及单条快速关闭）。
+  - 新增标签右键快捷菜单（在文件树中定位、关闭此标签、关闭其他标签、关闭右侧标签、关闭全部标签）及鼠标中键关闭标签。
+  - 切换文件时自动将当前激活标签滚入可视区域。
+- **文件树定位增强**：
+  - 预览区顶部新增「定位文件」按钮，点击后切回工作台并逐级展开嵌套目录（自动放开被忽略的目录），滚动居中并高亮目标文件。
+- **超长对话轨迹性能优化**：
+  - 将对话轨迹列表由 Flexbox 切换为块级流，并为步骤卡片启用 `content-visibility: auto` 与 `contain: layout style`，避免展开单个折叠面板时触发整表重排。
+  - 折叠卡片（思考过程 / 工具调用参数 / 工具返回）改为点击展开时按需惰性挂载正文与 `JSON.stringify`，并记住已展开状态。
+  - 「点击按需加载全文」改为单卡原地替换，`2.5s` 轮询改为尾部增量追加，避免整表重建导致卡顿与折叠状态丢失。
+  - 超长列表采用 `requestAnimationFrame` 分批挂载，轨迹搜索增加预索引缓存与 `120ms` 防抖。
+
+## [v1.0.0](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.0.0) (2026-11-21)
+
+Sidecar Studio 首个开源版本发布，在 Google Antigravity 右侧辅助面板中集成项目文件树、多格式文档离线预览与编辑，以及只读对话轨迹查看器。
+
+- **多格式离线预览与原位编辑**：
+  - **Word (`.docx`)**：基于 `docx-preview` 保留原生排版，支持书签与混排保护、`mammoth` 精简阅读、Word COM / LibreOffice PDF 视图及原子写回。
+  - **Excel / CSV (`.xlsx` / `.xls` / `.csv`)**：基于 SheetJS `0.20.3`，支持公式保留、多表切换、搜索筛选、UTF-8 / GB18030 自适应以及选中区域转 Markdown 表格引用发给 AI。
+  - **PowerPoint (`.pptx`)**：纯 JS OOXML 即时渲染与原位编辑，后台可通过本机 PowerPoint COM / LibreOffice 升级为像素级幻灯片视图。
+  - **PDF / Markdown / 图片 / 代码**：内置 `pdfjs-dist`（`isEvalSupported: false`）支持大纲与懒渲染，支持 Markdown 双栏预览与代码语法高亮。
+- **划词与选表引用联动 AI**：选中内容点击「引用发给 AI」即可带入对话，AI 修改写回后 2 秒内自动刷新。
+- **项目文件树与只读对话轨迹查看器**：自动同步单/多根工作区，严格只读解析 `transcript.jsonl` 与 `transcript_full.jsonl`。

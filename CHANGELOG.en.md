@@ -1,0 +1,124 @@
+# Changelog
+
+[简体中文](./CHANGELOG.md) · **English** · [Back to README](./README.en.md) · [GitHub Releases](https://github.com/burnerous/antigravity-sidecar-studio/releases)
+
+All notable changes to Sidecar Studio (`antigravity-sidecar-studio`) are documented here. Prebuilt offline archives and SHA-256 checksums for each release are available on [GitHub Releases](https://github.com/burnerous/antigravity-sidecar-studio/releases).
+
+## [v1.5.5](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.5) (2026-12-01)
+
+- **English / Simplified Chinese UI language switch (Issue #3)**:
+  - Upgraded the Appearance popover to **Appearance & Language**, adding `Auto` / `简体中文` / `English` options (defaulting to `Auto`).
+  - `Auto` reads `navigator.language`: locales starting with `zh` display Simplified Chinese, and all others fall back to English. The choice is saved in `localStorage` (`ws-studio-language`), reloads the pane on change, and updates `<html lang>` at startup.
+  - Added zero-dependency synchronous `i18n.js` with modular Chinese/English dictionaries (~600 matched keys) covering the top bar, file tree, preview toolbar, all 6 document/media previewers, the Update & Feedback modal, and the conversation trajectory view.
+- **English agent rule (Issue #3)**: Rewrote `rules/AGENTS.md` in English and instructed agents to match the preview capsule label to the user's conversation language (`Open <filename> in Sidecar Studio` in English, `在 Sidecar Studio 中打开 <文件名>` in Chinese).
+- **Internal cleanup**: Extracted shared frontend helpers to `public/shared.js`, deduplicated backend path and base64 helpers, and added a pre-commit file-size check script (`scripts/check-file-size.mjs`).
+
+## [v1.5.4](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.4) (2026-11-30)
+
+- **Global Aux Pane cross-conversation & conversation selection fixes (Issue #2)**:
+  - In global mode, valid existing `conversationId` query parameters are now honored first before falling back to local conversation discovery; host-bound conversation IDs remain strictly locked to prevent parameter escalation.
+  - Added read-only preview support for cross-conversation `brain/<UUID>/` artifacts in global mode (strictly excluding `.system_generated/`, while keeping writes and local app opening strictly isolated).
+- **Manual-confirmation read-only preview for outside-workspace files (Issue #2)**:
+  - Unauthorized paths outside the workspace remain blocked with HTTP `403` by default. For supported file types and non-sensitive paths, the preview pane displays the full path alongside an inline **"Read-only preview for this session"** confirmation card.
+  - After manual confirmation, the frontend calls `POST /api/file/allow-preview` with `X-Sidecar-Token` to add that single file to a session-scoped LRU allowlist (up to 32 files), showing an **Outside Workspace · Read-only** badge and disabling edit, save, and Open Locally.
+- **Deep-link decoding & backend error passthrough (Issue #2)**:
+  - Fixed `parseDeepLinkFileParam` double-calling `decodeURIComponent` on paths already decoded by `URLSearchParams`, preserving literal `%20` and `#` in regular paths (stripping only `#L...` line anchors).
+  - Unified `app.js` and all 6 document/media previewers (`text`, `docx`, `xlsx`, `pptx`, `pdf`, `image`) to parse and display backend JSON `error` details on non-`2xx` responses.
+
+## [v1.5.3](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.3) (2026-11-30)
+
+- **"Open Locally" in the preview toolbar**: Replaced **Open Natively** in the top preview bar with **Open Locally** (opens with the OS default application), backed by a new cross-platform endpoint `POST /api/file/open-local` and `sidecars/studio/lib/local-opener.mjs` (`ProcessStartInfo` with "Open With" fallback on Windows, `/usr/bin/open` on macOS, `xdg-open` on Linux) — zero shell string interpolation, token-authenticated, bounded to workspace and active-conversation `brain`, and blocking executable/shortcut extensions. Updated video decode failure and missing-dependency cards while keeping Antigravity native tab opening in the file tree.
+- **In-app feedback & redacted diagnostics**: Added a **Feedback & Diagnostics** card to the top-right **Update & Feedback** modal with one-click copying of a redacted environment summary (plugin version, install mode, OS/Node versions, local conversion engine status — zero local paths or usernames) and direct issue links. Upgraded repository GitHub Issue templates to structured YAML forms (`bug_report.yml`, `feature_request.yml`, `config.yml`).
+
+## [v1.5.2](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.2) (2026-11-28)
+
+- **Self-healing offline vendor routes**: `static-registry.mjs` now unconditionally registers fixed allowlisted `/vendor/*` routes and adds a safe dynamic fallback for `pdf.js` static asset directories (with path-traversal and symlink protection). Installing missing `sidecars/studio/node_modules/` after first launch now works without restarting Antigravity.
+- **Missing-dependency diagnostics & friendly errors**: Added redacted dependency fields (`vendorReady`, `missingVendorCount`, `missingVendorAssets`) to `/api/health`. All document previewers (Word / Excel / PPT / PDF / Markdown) now check for missing globals upfront and show a clear diagnostic card with one-click **Copy Fix Command** and **Reload Pane** instead of raw `Cannot read properties of undefined (reading 'renderAsync')` exceptions.
+- **Smart refresh & automatic recovery reload**: Automatically runs a single loop-guarded reload when dependencies become ready at runtime. Clicking global or preview refresh compares backend `bootId` and dependency readiness, triggering a full reload when a hot restart or dependency recovery is detected (with inline confirmation if unsaved edits exist).
+
+## [v1.5.1](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.1) (2026-11-28)
+
+- **Optical Prism micro-interactions & transitions (Optical Prism themes only)**:
+  - Added offline motion module `prism-motion.js` across all 4 Optical Prism palettes and Auto mode, providing spring sliding highlight indicators for primary nav tabs, document preview segmented controls, and trajectory filter bars (preserving geometry across DOM rebuilds).
+  - Added tactile press bounce to top-bar buttons, document tabs, sheet tabs, and menus, plus 360° refresh spin, 45° appearance button tilt and theme-switch shimmer, breathing update indicator, and subtle count-badge bounce.
+  - Added race-free enter/exit transitions for popovers, context menus, selection bars, modals, and toasts, plus directional cross-fade between Workbench and Trajectory views; respects both **Reduce spring motion** and `prefers-reduced-motion`.
+- **Smooth slide-out file tree**: Unified wide-screen split pane and narrow-screen drawer into a smooth slide transition, automatically pausing transitions during splitter drag and maintaining `aria-expanded`, `aria-hidden`, and `inert` focus isolation when collapsed.
+- **Press-and-hold "Close All" confirmation**: Inspired by UI Moments `hold-confirm` (MIT), changed **Close All** from an instant click to an `1100ms` hold-to-fill progress confirmation with tap hint, near-complete feedback, rollback on early release, and support for mouse, touch, keyboard (`Space`/`Enter`), and reduced motion, plus unit tests for `WSPrismMotion` and `bindHoldConfirm`.
+
+## [v1.5.0](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.0) (2026-11-28)
+
+- **Built-in Optical Prism theme engine (MIT, 100% offline)**:
+  - Added the top-bar **Appearance** popover to switch between **Native Default**, **Optical Prism · Auto**, and four offline palettes (`Obsidian Dark`, `Warm Charcoal`, `Daylight Crystal`, `Warm Alabaster`), plus a **Reduce spring motion** toggle.
+  - `Obsidian Dark` matches Antigravity's neutral obsidian (`#09090b`) and frosted graphite toolbar with 1px top highlights, crisp white primary buttons, and high-contrast semantic colors.
+  - Separates chrome styling from document fidelity: Word, PDF, and PPT paper stays pure `#ffffff`, while Markdown, code syntax highlighting (`hljs-dark.css` / `hljs-light.css`), Excel tables, and trajectory cards adapt to the theme. Long-list cards disable `backdrop-filter` for smooth scrolling.
+  - Dual-layer persistence: synchronous `localStorage` read in `<head>` prevents startup flash, paired with atomic allowlisted `GET/POST /api/ui/prefs` (`ui-prefs.json`) so preferences survive port changes and upgrades.
+- **Native offline MP4 video preview**:
+  - Added local HTTP Byte-Range streaming endpoint `/api/file/stream` (`200`/`206`/`416` seeking, `HEAD` support, strict path and `.mp4` extension isolation headers).
+  - Drives a native HTML5 `<video>` player with speed (`0.5x`–`2x`), loop, mute, keyboard shortcuts, tab-switch state restore, and one-click **Quote Timestamp** to AI.
+
+## [v1.4.1](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.4.1) (2026-11-26)
+
+- **Direct file opening via `sidecar://` deep links (`?file=<path>`)**:
+  - Improved `?file=` parsing (`parseDeepLinkFileParam` / `openDeepLinkFile`) for Windows paths, `file:///C:/...`, `file:///Users/...`, percent-encoded CJK/spaces/parentheses/`#`, `#L10-L20` line-anchor stripping, and relative/workspace path resolution across Office, PDF, Markdown, image, and code files.
+  - Cleans `file` / `uri` / `path` query params via `history.replaceState` (preserving `conversationId`) and listens to `popstate` for in-page link navigation.
+- **Spurious auto-refresh toast fix**: Fixed the `activeFileSig` baseline and `workspaceGen` race on deep-linked file open so the auto-refresh notice no longer triggers falsely 2 seconds after load, and prevented `pollProducedDocs` from switching away from an initial deep-linked file.
+- **Expanded extensions & prompt rules**: Added `.md` and `.csv` to `sidecar.json` `file_extensions`, and updated `rules/AGENTS.md` and `skills/sidecar-studio/SKILL.md` to emit direct `sidecar://` preview links for supported deliverables.
+
+## [v1.4.0](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.4.0) (2026-11-25)
+
+- **In-app Update Center**:
+  - Added a top-bar Update Center button with a green badge for new releases, silent checks every 6 hours after startup, and a post-restart **"Updated to vX.Y.Z"** notice.
+  - Displays current vs. latest versions, safe Markdown changelog rendering, inline confirmation for unsaved edits, live download/extraction progress, and automatic reconnect/reload; advanced options include auto-check toggle, optional HTTPS mirror prefix, CLI command copy, and AI-assisted upgrade.
+- **Dual-mode safe upgrade engine (Offline Bundle / Git Source)**:
+  - **Offline Bundle mode**: Enforces HTTPS and official GitHub domain allowlists (validating every redirect hop), SHA-256 verification, and a zero-dependency pure-Node Central Directory ZIP extractor (blocking Zip-Slip, symlinks, and Zip Bombs). Skips `node_modules` replacement when `package-lock.json` is unchanged; writes `server.mjs` second-to-last and `plugin.json` last, with automatic rollback on any failure.
+  - **Git Source mode**: Only allows `git fetch --tags origin && git pull --ff-only origin main` (plus `npm ci` when needed) on a clean `main` branch, blocking dirty working trees or non-`main` branches.
+  - **Proxy & mirror safeguards**: Respects `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY`; requires an official SHA-256 checksum whenever a custom HTTPS mirror prefix is configured.
+- **In-chat CLI & `SHA256SUMS.txt` release integration**:
+  - Added `sidecars/studio/scripts/update.mjs` (`--check`, `--apply`, `--force`, `--mirror`, `--json`) and updated `skills/sidecar-studio/SKILL.md` for in-chat update checks and upgrades.
+  - Updated `scripts/release.mjs` to generate and upload `SHA256SUMS.txt`, paired with a 302-redirect fallback when GitHub API rate limits hit.
+
+## [v1.3.0](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.3.0) (2026-11-25)
+
+- **Markdown "Live Edit" mode**:
+  - **Block-level lossless in-place editing**: Click any heading, paragraph, list, blockquote, table, or code block in preview to edit in place while preserving typography and keeping untouched regions byte-for-byte intact; double-click any paragraph in Rendered Preview to jump straight into Live Edit at that block.
+  - **Interactive task lists**: Click `- [ ]` / `- [x]` checkboxes directly to toggle and auto-save.
+  - **Quick formatting bar & editing UX**: Active blocks show a `B` / `I` / `` ` `` / `H2` / `H3` / `List` / `Quote` / `+ Block` / `Delete` / `Done` bar with `Ctrl/Cmd+B/I/E`, `Ctrl/Cmd+S`, `Tab` indent, `↑`/`↓` cross-block navigation, and native IME composition; preserves `\r\n`/`\n`, UTF-8 BOM, and reference-link definitions via `marked.lexer` offset mapping.
+- **Built-in "Pending Notes" basket & sandbox clear fix**:
+  - Replaced single-item staging with a native, conversation-scoped, `localStorage`-persisted Pending Notes queue that accumulates quotes across multiple documents with a live top-bar counter.
+  - Clicking **Pending Notes** opens a popover to review quoted text, jump to source files, edit notes inline, delete items, copy all, or merge and send to AI in one click (preserving the queue on failure).
+  - Replaced `window.confirm()` (blocked in sandboxed `<iframe>`) with an inline 3-second double-click confirmation on **Clear**.
+
+## [v1.2.0](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.2.0) (2026-11-24)
+
+- **Offline image annotation & editing previewer (`image-viewer.js`)**:
+  - Runs 100% offline with an independent 3-layer non-destructive canvas and floating bottom toolbar.
+  - **Annotation tools**: Brush, rectangle, ellipse, arrow, inline canvas text, and mosaic blur with a 6-color palette and 4 stroke widths.
+  - **Numbered comment pins**: Click or drag to place `#1`/`#2` draggable pins with inline comments.
+  - **Dual-mode eraser**: Annotation eraser (leaves base image untouched) and pixel eraser (transparent erase with checkerboard preview).
+  - **Crop, resize & rotate**: 8-handle free crop plus `1:1` / `16:9` / `4:3` aspect presets, aspect-locked resize, 90° rotation, and horizontal/vertical flip.
+  - **Save & send to AI**: Supports `Ctrl+Z` / `Ctrl+Shift+Z` undo/redo, `Ctrl+Wheel` zoom, `Space+Drag` pan, overwrite original (protecting `.svg`/`.gif`/`.bmp`/`.ico`), save PNG copy, copy to clipboard, and one-click save alongside original + send `#N` coordinate notes to the active conversation.
+- **Safe save-as endpoint (`POST /api/file/save-as`)**: Validates `.png`/`.jpg`/`.jpeg`/`.webp` allowlist, single-segment filenames, and symlink safety with atomic same-directory writes and auto-incrementing names; allows saving next to active-conversation `brain/` artifacts while strictly blocking `.system_generated/` and cross-conversation directories.
+
+## [v1.1.0](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.1.0) (2026-11-23)
+
+- **Tab bar UX enhancements**:
+  - Added a **Close All** button on the right of the tab bar (auto-hidden when empty, checks unsaved edits before closing).
+  - Added an open-tabs quick-filter dropdown with count badge, filename/relative-path filtering, `Enter` jump, and per-item quick close.
+  - Added tab context menu (Reveal in Tree, Close Tab, Close Others, Close to the Right, Close All) and middle-click close, plus auto-scrolling the active tab into view.
+- **Reveal in File Tree**: Added a **Reveal in Tree** button in the preview toolbar that switches to Workbench, expands nested directories (automatically revealing ignored folders), scrolls to center, and highlights the file.
+- **Long conversation trajectory performance**:
+  - Switched the trajectory list from Flexbox to block flow with `content-visibility: auto` and `contain: layout style` on step cards to prevent full-list reflows when expanding a single panel.
+  - Lazy-mounted collapsible card bodies (thinking / tool args / tool output) and `JSON.stringify` on expand while remembering open state.
+  - Made **"Load full text"** replace a single card in place, changed `2.5s` polling to tail-only incremental appends, batched long lists via `requestAnimationFrame`, and added a pre-indexed search cache with `120ms` debounce.
+
+## [v1.0.0](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.0.0) (2026-11-21)
+
+Initial open-source release of Sidecar Studio, bringing a workspace file tree, multi-format offline document preview & editing, and a read-only conversation trajectory inspector into the Google Antigravity auxiliary pane.
+
+- **Multi-format offline preview & in-place editing**:
+  - **Word (`.docx`)**: Native layout via `docx-preview` with bookmark/mixed-run protection, `mammoth` clean reading view, Word COM / LibreOffice PDF view, and atomic write-back.
+  - **Excel / CSV (`.xlsx` / `.xls` / `.csv`)**: Powered by SheetJS `0.20.3` with formula preservation, multi-sheet switching, search/filter, UTF-8 / GB18030 detection, and cell-range quoting to AI as Markdown tables.
+  - **PowerPoint (`.pptx`)**: Instant pure-JS OOXML rendering and in-place editing, with background PowerPoint COM / LibreOffice upgrade to a pixel-accurate slide view.
+  - **PDF / Markdown / Images / Code**: Bundled `pdfjs-dist` (`isEvalSupported: false`) with outline and lazy rendering, split Markdown preview, and syntax highlighting.
+- **Quote-to-AI workflow**: Select text or table cells and click **Quote to AI** to send directly to chat, with <2s auto-refresh after AI edits.
+- **Workspace file tree & read-only trajectory inspector**: Auto-syncs single/multi-root workspaces and parses `transcript.jsonl` / `transcript_full.jsonl` strictly read-only.

@@ -13,19 +13,22 @@
     <img src="https://img.shields.io/badge/Runtime-100%25%20Offline-6366f1?style=flat-square" alt="100% Offline" />
   </p>
   <p>
+    <strong>简体中文</strong> · <a href="./README.en.md">English</a>
+  </p>
+  <p>
     <a href="#界面预览">界面预览</a> ·
     <a href="#核心功能">核心功能</a> ·
     <a href="#快速安装">快速安装</a> ·
     <a href="#跨平台与引擎兼容矩阵">兼容矩阵</a> ·
     <a href="#问题反馈">问题反馈</a> ·
-    <a href="https://github.com/burnerous/antigravity-sidecar-studio/releases">更新日志</a> ·
+    <a href="./CHANGELOG.md">更新日志</a> ·
     <a href="https://www.bilibili.com/video/BV1SWyhzAE55/">演示视频</a>
   </p>
 </div>
 
 **Sidecar Studio**（`antigravity-sidecar-studio`）是面向 Google Antigravity 的离线侧边栏工作台插件（`SIDECAR_UI_ENTRYPOINT_AUX_PANE`），在一个面板内集成工作区文件树、多格式文档预览与编辑、划词引用联动 AI 以及只读对话轨迹查看器。
 
-> **English Summary**: Sidecar Studio (`antigravity-sidecar-studio`) is an offline-first auxiliary pane plugin for Google Antigravity (`SIDECAR_UI_ENTRYPOINT_AUX_PANE`). It combines a workspace file tree, local preview and in-place editing for Word, Excel, PowerPoint, PDF, Markdown, images, and MP4 videos (with quote-to-AI feedback and <2s auto-refresh), and a read-only conversation trajectory inspector in one sidebar. Jump to [Quick Start](#快速安装) or download the prebuilt offline archive from [GitHub Releases](https://github.com/burnerous/antigravity-sidecar-studio/releases/latest).
+> **English Documentation**: Looking for the full English guide? See **[README.en.md](./README.en.md)** and **[CHANGELOG.en.md](./CHANGELOG.en.md)**, or download the prebuilt offline archive from [GitHub Releases](https://github.com/burnerous/antigravity-sidecar-studio/releases/latest).
 
 ## 界面预览
 
@@ -64,9 +67,9 @@
 - 严格只读解析 `<appDataDir>/brain/<conversationId>/.system_generated/logs/transcript.jsonl`，按宿主绑定会话隔离。
 - 支持增量字节游标解析、`transcript_full.jsonl` 按需流式展开、筛选搜索，以及从轨迹中的文档路径一键跳转预览。
 
-### 外观主题与应用内更新
+### 外观主题、语言与应用内更新
 
-- **离线外观主题**：顶栏右上角提供「外观风格」切换面板，内置「原生默认」、「光学棱镜 · 自动（跟随宿主明暗）」及四套独立离线色板——深曜黑（`Obsidian Dark`）、暖炭灰（`Warm Charcoal`）、日光晶白（`Daylight Crystal`）和暖雪花石（`Warm Alabaster`），附带「减弱弹簧动效」开关并遵循系统 `prefers-reduced-motion` 设置。
+- **离线外观主题与界面语言**：顶栏右上角提供「外观与语言」切换面板，内置「原生默认」、「光学棱镜 · 自动（跟随宿主明暗）」及四套独立离线色板——深曜黑（`Obsidian Dark`）、暖炭灰（`Warm Charcoal`）、日光晶白（`Daylight Crystal`）和暖雪花石（`Warm Alabaster`），附带「减弱弹簧动效」开关（遵循系统 `prefers-reduced-motion` 设置），以及内置界面语言切换（`跟随系统 (Auto)` / `简体中文` / `English`，持久化于 `localStorage` 并在切换后自动重载）。
 - **保真与持久化**：Word / PDF / PPT 纸面保持纯白 `#ffffff` 不偏色，Markdown、代码高亮极性、Excel 表格与轨迹卡片同步适配主题，长列表卡片禁用 `backdrop-filter` 以保障滚动性能；主题偏好通过 `<head>` 同步读取 `localStorage` 避免闪烁，并经 `GET/POST /api/ui/prefs` 原子写入 `ui-prefs.json`，跨端口、重启与升级均不丢失。
 - **应用内更新中心**：顶栏内置检查更新入口，默认每 6 小时静默检查，支持查看 Markdown 更新日志、配置可选 HTTPS 镜像前缀、SHA-256 完整性校验、失败自动回滚与热重启重载，兼容离线整合包和干净 `main` 分支源码安装；也可在对话中让 AI 协助更新，或直接运行 `scripts/update.mjs`。
 
