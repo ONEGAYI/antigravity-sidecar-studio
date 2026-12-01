@@ -112,6 +112,23 @@ function isValidBase64(str) {
   );
 }
 
+function decodeBase64Payload(rawContent) {
+  const cleanB64 = rawContent.replace(/\s+/g, '');
+  if (!isValidBase64(cleanB64)) {
+    throw makeHttpError(400, 'Invalid base64 payload');
+  }
+  const pad = cleanB64.endsWith('==') ? 2 : cleanB64.endsWith('=') ? 1 : 0;
+  const exactBytes = (cleanB64.length / 4) * 3 - pad;
+  if (exactBytes > MAX_RAW_FILE_BYTES) {
+    throw makeHttpError(413, `Payload too large (${exactBytes} bytes)`);
+  }
+  const buf = Buffer.from(cleanB64, 'base64');
+  if (buf.length === 0) {
+    throw makeHttpError(400, 'Refusing to write empty binary payload');
+  }
+  return buf;
+}
+
 function versionFromBuffer(st, buf = null) {
   let digest = 'large';
   if (buf) {
@@ -829,31 +846,7 @@ export function createStudioServer({
           }
           buf = Buffer.from(data.content, 'utf8');
         } else {
-          const cleanB64 = data.content.replace(/\s+/g, '');
-          if (!isValidBase64(cleanB64)) {
-            return jsonResponse(
-              ResponseClass,
-              { success: false, error: 'Invalid base64 payload' },
-              400
-            );
-          }
-          const pad = cleanB64.endsWith('==') ? 2 : cleanB64.endsWith('=') ? 1 : 0;
-          const exactBytes = (cleanB64.length / 4) * 3 - pad;
-          if (exactBytes > MAX_RAW_FILE_BYTES) {
-            return jsonResponse(
-              ResponseClass,
-              { success: false, error: `Payload too large (${exactBytes} bytes)` },
-              413
-            );
-          }
-          buf = Buffer.from(cleanB64, 'base64');
-          if (buf.length === 0) {
-            return jsonResponse(
-              ResponseClass,
-              { success: false, error: 'Refusing to write empty binary payload' },
-              400
-            );
-          }
+          buf = decodeBase64Payload(data.content);
         }
 
         const tmpPath = `${target}.${process.pid}.${Date.now()}.${randomBytes(4).toString('hex')}.ws-tmp`;
@@ -932,30 +925,9 @@ export function createStudioServer({
       try {
         assertWorkspaceGen(data);
         const convId = effectiveConvId(data?.conversationId);
-        const pathOptions = { appDataDir, convId, allowBrain: true, allowBrainSystemGenerated: false };
         const brainDir = security.getBrainConvDir(appDataDir, convId);
-        let brainRoot = appDataDir ? resolve(appDataDir, 'brain') : '';
-        if (brainRoot) {
-          try {
-            brainRoot = realpathSync(brainRoot);
-          } catch {
-            // The brain directory is optional for workspace sources.
-          }
-        }
-        const brainSysGenDir = brainDir ? join(brainDir, '.system_generated') : '';
-        const assertNotBrainSystemGenerated = (p) => {
-          if (brainSysGenDir && isUnderRoot(p, brainSysGenDir)) {
-            throw makeHttpError(403, 'Access denied: cannot save into .system_generated directory');
-          }
-        };
-        const assertSaveAsPath = (path, options) => {
-          const allowedPath = security.assertAllowedPath(path, { ...pathOptions, ...options });
-          assertNotBrainSystemGenerated(allowedPath);
-          if (brainRoot && isUnderRoot(allowedPath, brainRoot) && (!brainDir || !isUnderRoot(allowedPath, brainDir))) {
-            throw makeHttpError(403, 'Access denied: cannot save into another conversation brain directory');
-          }
-          return allowedPath;
-        };
+        const pathOptions = { appDataDir, convId, allowBrain: true, allowBrainSystemGenerated: false };
+        const assertSaveAsPath = (path, options) => security.assertAllowedPath(path, { ...pathOptions, ...options });
         const realSource = assertSaveAsPath(data?.sourcePath || '', {
           mustExist: true,
           expectFile: true,
@@ -984,17 +956,7 @@ export function createStudioServer({
         if (data.encoding !== undefined && data.encoding !== 'base64') {
           throw makeHttpError(400, 'Invalid encoding (expected base64)');
         }
-        const cleanB64 = data.content.replace(/\s+/g, '');
-        if (!isValidBase64(cleanB64)) {
-          throw makeHttpError(400, 'Invalid base64 payload');
-        }
-        const padding = cleanB64.endsWith('==') ? 2 : cleanB64.endsWith('=') ? 1 : 0;
-        const byteLength = (cleanB64.length / 4) * 3 - padding;
-        if (byteLength > MAX_RAW_FILE_BYTES) {
-          throw makeHttpError(413, 'Payload too large (' + byteLength + ' bytes)');
-        }
-        const buf = Buffer.from(cleanB64, 'base64');
-        if (!buf.length) throw makeHttpError(400, 'Refusing to write empty binary payload');
+        const buf = decodeBase64Payload(data.content);
 
         const targetDir = dirname(realSource);
         const stem = cleanName.slice(0, -ext.length);
@@ -1096,22 +1058,6 @@ export function createStudioServer({
           allowBrain: true,
           allowBrainSystemGenerated: false,
         });
-        const brainDir = security.getBrainConvDir(appDataDir, convId);
-        let brainRoot = appDataDir ? resolve(appDataDir, 'brain') : '';
-        if (brainRoot) {
-          try {
-            brainRoot = realpathSync(brainRoot);
-          } catch {
-            // The brain directory is optional for workspace sources.
-          }
-        }
-        const brainSysGenDir = brainDir ? join(brainDir, '.system_generated') : '';
-        if (brainSysGenDir && isUnderRoot(target, brainSysGenDir)) {
-          throw makeHttpError(403, 'Access denied: cannot open files inside .system_generated directory');
-        }
-        if (brainRoot && isUnderRoot(target, brainRoot) && (!brainDir || !isUnderRoot(target, brainDir))) {
-          throw makeHttpError(403, 'Access denied: cannot open files from another conversation brain directory');
-        }
         assertSafeLocalOpenTarget(target);
         const result = await openLocalFile(target);
         return jsonResponse(ResponseClass, {
@@ -3043,9 +2989,16 @@ async function runSelfTests() {
     // 13. Previewer missing-vendor guard check (docx-viewer.js throws VENDOR_MISSING instead of TypeError)
     {
       const { runInNewContext } = await import('node:vm');
-      const rDocxViewer = await fetch(`${base}/previewers/docx-viewer.js`);
+      const [rShared, rDocxViewer] = await Promise.all([
+        fetch(`${base}/shared.js`),
+        fetch(`${base}/previewers/docx-viewer.js`),
+      ]);
+      assert.equal(rShared.status, 200);
       assert.equal(rDocxViewer.status, 200);
-      const docxViewerSource = await rDocxViewer.text();
+      const [sharedSource, docxViewerSource] = await Promise.all([
+        rShared.text(),
+        rDocxViewer.text(),
+      ]);
 
       class MockEl {
         constructor(tag = 'div') {
@@ -3088,6 +3041,9 @@ async function runSelfTests() {
           createElement: (tag) => new MockEl(tag),
         },
       };
+      runInNewContext(sharedSource, {
+        window: docxWindow,
+      });
       runInNewContext(docxViewerSource, {
         window: docxWindow,
         document: docxWindow.document,

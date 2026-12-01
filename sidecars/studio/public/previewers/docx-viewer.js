@@ -1,38 +1,9 @@
 (function (global) {
   'use strict';
 
-  function apiFetch(url, options) {
-    const f = global.sidecar && typeof global.sidecar.fetch === 'function'
-      ? global.sidecar.fetch.bind(global.sidecar)
-      : global.fetch.bind(global);
-    return f(url, options);
-  }
+  const t = (key, params, fallback = key) => global.WSI18n?.t(key, params) ?? fallback;
 
-  async function createHttpError(resp, prefix) {
-    let detail = '';
-    let payload = null;
-    try {
-      const raw = (await resp.text()).trim();
-      if (raw.startsWith('{')) {
-        payload = JSON.parse(raw);
-        if (typeof payload?.error === 'string' && payload.error.trim()) {
-          detail = payload.error.trim();
-        }
-      } else if (raw && raw.length <= 300) {
-        detail = raw;
-      }
-    } catch {}
-    const err = new Error(
-      detail ? `${prefix}: HTTP ${resp.status} (${detail})` : `${prefix}: HTTP ${resp.status}`
-    );
-    err.status = resp.status;
-    if (payload?.code) err.code = payload.code;
-    if (typeof payload?.canRequestExternalPreview === 'boolean') {
-      err.canRequestExternalPreview = payload.canRequestExternalPreview;
-    }
-    if (detail) err.serverError = detail;
-    return err;
-  }
+  const { apiFetch, createHttpError, escapeHtml, readEditableDomText } = global.WSShared;
 
   function makeVendorMissingError(message) {
     const err = new Error(message);
@@ -49,21 +20,6 @@
       if (namesSet.has(el.localName)) return true;
     }
     return false;
-  }
-
-  function getWpText(wpNode) {
-    if (!wpNode) return '';
-    let out = '';
-    for (const el of wpNode.getElementsByTagName('*')) {
-      if (el.localName === 't' || el.localName === 'delText') {
-        out += el.textContent || '';
-      } else if (el.localName === 'br' || el.localName === 'cr') {
-        out += '\n';
-      } else if (el.localName === 'tab') {
-        out += '\t';
-      }
-    }
-    return out;
   }
 
   function collectBodyParagraphs(bodyEl) {
@@ -118,7 +74,7 @@
       if (!src.startsWith('blob:') && !src.startsWith('data:image/')) {
         const placeholder = document.createElement('span');
         placeholder.style.cssText = 'color:var(--ws-muted);font-size:11px;border:1px dashed var(--ws-border);padding:1px 5px;border-radius:4px;';
-        placeholder.textContent = `[已屏蔽外部图片: ${img.getAttribute('alt') || src}]`;
+        placeholder.textContent = t('viewer.externalImage', { source: img.getAttribute('alt') || src });
         img.replaceWith(placeholder);
       }
     }
@@ -229,32 +185,6 @@
       tEl.textContent = lines[i];
       rNode.appendChild(tEl);
     }
-  }
-
-  function readEditableDomText(root) {
-    let out = '';
-    function walk(node, isBlockStart) {
-      if (!node) return;
-      if (node.nodeType === 3) {
-        out += node.nodeValue || '';
-        return;
-      }
-      if (node.nodeType !== 1) return;
-      const tag = node.tagName;
-      if (tag === 'BR') {
-        out += '\n';
-        return;
-      }
-      const isBlock = tag === 'DIV' || tag === 'P' || tag === 'LI';
-      if (isBlock && !isBlockStart && out.length > 0 && !out.endsWith('\n')) {
-        out += '\n';
-      }
-      for (let i = 0; i < node.childNodes.length; i++) {
-        walk(node.childNodes[i], false);
-      }
-    }
-    walk(root, true);
-    return out.replace(/\r\n/g, '\n');
   }
 
   function updateWordParagraphNode(xmlDoc, wpNode, newText) {
@@ -384,7 +314,7 @@
       conversationId || ''
     )}&t=${Math.floor(file.mtimeMs || Date.now())}`;
     const resp = await apiFetch(rawUrl, { method: 'GET' });
-    if (!resp.ok) throw await createHttpError(resp, '读取文档失败');
+    if (!resp.ok) throw await createHttpError(resp, t('docx.readFailed'));
     const buffer = await resp.arrayBuffer();
     if (destroyed) return { getState: () => ({}), destroy };
     let currentBuffer = buffer.slice(0);
@@ -402,8 +332,8 @@
         saveBtn.classList.toggle('is-dirty', dirty && !saving);
         saveBtn.disabled = saving;
         const saveIcon = global.WSIcons?.render ? global.WSIcons.render('ui-save', { size: 12 }) : '';
-        const lbl = saving ? '保存中...' : dirty ? '保存 Word *' : '保存 Word';
-        saveBtn.innerHTML = `${saveIcon}<span>${lbl}</span>`;
+        const lbl = saving ? t('viewer.saving') : dirty ? t('docx.saveDirty') : t('docx.save');
+        saveBtn.innerHTML = `${saveIcon}<span>${escapeHtml(lbl)}</span>`;
       }
       if (autoSaveBtn) {
         autoSaveBtn.classList.toggle('is-hidden', !editMode && !dirty);
@@ -411,11 +341,11 @@
       }
       if (viewMode === 'native') {
         if (dirty) {
-          onStatusBadge?.('编辑 · 未保存修改');
+          onStatusBadge?.(t('viewer.editDirty'));
         } else if (editMode) {
-          onStatusBadge?.('编辑（保留全部排版）');
+          onStatusBadge?.(t('docx.editBadge'));
         } else {
-          onStatusBadge?.('docx-preview 原生排版');
+          onStatusBadge?.(t('docx.nativeBadge'));
         }
       }
     }
@@ -432,7 +362,7 @@
     async function saveDocxChanges({ silent = false } = {}) {
       if (!canEdit || saving) return;
       if (!dirty) {
-        if (!silent) showToast?.('当前 Word 无未保存修改', 1200);
+        if (!silent) showToast?.(t('docx.unchanged'), 1200);
         return;
       }
       if (autoSaveTimer) {
@@ -444,9 +374,9 @@
       const seqAtStart = editSeq;
       try {
         const out = await buildModifiedDocxUint8();
-        if (!out) throw new Error('OOXML 文档模型未初始化');
+        if (!out) throw new Error(t('docx.uninitialized'));
         const encoder = global.WSModules?.uint8ToBase64;
-        if (!encoder) throw new Error('Base64 编码器未就绪');
+        if (!encoder) throw new Error(t('viewer.noEncoder'));
         const res = await onSaveFile({
           content: encoder(out),
           encoding: 'base64',
@@ -455,11 +385,11 @@
         if (res?.success && !destroyed) {
           if (editSeq === seqAtStart) {
             dirty = false;
-            onStatusBadge?.('编辑 · 已无损写回 DOCX');
+            onStatusBadge?.(t('docx.savedBadge'));
             updateEditUi();
             if (saveBtn) {
               const saveIcon = global.WSIcons?.render ? global.WSIcons.render('ui-save', { size: 12 }) : '';
-              saveBtn.innerHTML = `${saveIcon}<span>已保存</span>`;
+              saveBtn.innerHTML = `${saveIcon}<span>${escapeHtml(t('viewer.saved'))}</span>`;
               if (justSavedTimer) clearTimeout(justSavedTimer);
               justSavedTimer = setTimeout(() => {
                 if (!destroyed) updateEditUi();
@@ -472,7 +402,7 @@
           }
         }
       } catch (err) {
-        showToast?.(`Word 保存失败: ${err?.message || err}`, 2800);
+        showToast?.(t('docx.saveFailed', { error: err?.message || err }), 2800);
       } finally {
         saving = false;
         if (!destroyed) updateEditUi();
@@ -492,7 +422,7 @@
       if (docxZip && docxXmlDoc) return;
       docxZip = await global.JSZip.loadAsync(currentBuffer);
       const xmlEntry = docxZip.file('word/document.xml');
-      if (!xmlEntry) throw new Error('DOCX 缺少 word/document.xml');
+      if (!xmlEntry) throw new Error(t('docx.missingXML'));
       const xmlStr = await xmlEntry.async('string');
       docxXmlDoc = new DOMParser().parseFromString(xmlStr, 'application/xml');
       const bodyEl = Array.from(docxXmlDoc.documentElement?.children || []).find(
@@ -507,7 +437,7 @@
         zoomBox.querySelectorAll('article > p, article > table > tr > td > p, article > table > tbody > tr > td > p')
       );
       if (domParagraphs.length !== xmlParagraphs.length) {
-        showToast?.('当前 Word 包含复杂分栏/文本框结构，已自动保护为只读以防样式错位', 2800);
+        showToast?.(t('docx.readOnlyLayout'), 2800);
         return;
       }
 
@@ -537,7 +467,7 @@
           domP.contentEditable = 'true';
           domP.spellcheck = false;
           domP.classList.add('ws-docx-editable');
-          domP.title = '直接编辑段落文字（保留 Word 样式与排版）';
+          domP.title = t('docx.editParagraph');
           domP.addEventListener('input', () => {
             const newText = readEditableDomText(domP);
             updateWordParagraphNode(docxXmlDoc, wpNode, newText);
@@ -551,7 +481,7 @@
           domP.contentEditable = 'true';
           domP.spellcheck = false;
           domP.classList.add('ws-docx-editable');
-          domP.title = '在书签/标记范围内原位编辑段落文字';
+          domP.title = t('docx.editBookmark');
           domP.addEventListener('input', () => {
             const newText = readEditableDomText(domP);
             updateSingleWordRunInPlace(docxXmlDoc, info.runs[0].rNode, newText);
@@ -585,7 +515,7 @@
           spanEl.contentEditable = 'true';
           spanEl.spellcheck = false;
           spanEl.classList.add('ws-docx-editable');
-          spanEl.title = '直接编辑此段样式片段（保留书签、混排与超链接格式）';
+          spanEl.title = t('docx.editRun');
           spanEl.addEventListener('input', () => {
             const newText = readEditableDomText(spanEl);
             if (newText.includes('\n')) {
@@ -610,7 +540,7 @@
 
       const btnNative = document.createElement('button');
       btnNative.type = 'button';
-      btnNative.textContent = '排版视图';
+      btnNative.textContent = t('docx.layout');
       btnNative.className = viewMode === 'native' ? 'is-active' : '';
       const runModeSwitch = () => {
         renderCurrentMode().catch((err) => {
@@ -626,7 +556,7 @@
 
       const btnReader = document.createElement('button');
       btnReader.type = 'button';
-      btnReader.textContent = '精简阅读';
+      btnReader.textContent = t('docx.reader');
       btnReader.className = viewMode === 'reader' ? 'is-active' : '';
       btnReader.addEventListener('click', async () => {
         if (viewMode === 'reader') return;
@@ -640,7 +570,7 @@
       if (hasPdfEngine) {
         const btnPdf = document.createElement('button');
         btnPdf.type = 'button';
-        btnPdf.textContent = '像素级 PDF';
+        btnPdf.textContent = t('viewer.highFidelityPdf');
         btnPdf.className = viewMode === 'pdf' ? 'is-active' : '';
         btnPdf.addEventListener('click', async () => {
           if (viewMode === 'pdf') return;
@@ -663,8 +593,8 @@
         editBtn.type = 'button';
         editBtn.className = `ws-chip-btn ${editMode && viewMode === 'native' ? 'is-active' : ''}`;
         const editIcon = global.WSIcons?.render ? global.WSIcons.render('ui-edit', { size: 12 }) : '';
-        editBtn.innerHTML = `${editIcon}<span>编辑</span>`;
-        editBtn.title = '在排版视图中直接点击段落或表格单元格改字（不破坏 Word 格式）';
+        editBtn.innerHTML = `${editIcon}<span>${escapeHtml(t('viewer.edit'))}</span>`;
+        editBtn.title = t('docx.editTitle');
         editBtn.addEventListener('click', async () => {
           if (viewMode !== 'native') {
             viewMode = 'native';
@@ -681,7 +611,7 @@
         autoSaveBtn = document.createElement('button');
         autoSaveBtn.type = 'button';
         autoSaveBtn.className = `ws-chip-btn ${autoSave ? 'is-active' : ''}`;
-        autoSaveBtn.textContent = '自动保存';
+        autoSaveBtn.textContent = t('viewer.autoSave');
         autoSaveBtn.addEventListener('click', () => {
           autoSave = !autoSave;
           updateEditUi();
@@ -691,7 +621,7 @@
         saveBtn = document.createElement('button');
         saveBtn.type = 'button';
         saveBtn.className = 'ws-chip-btn';
-        saveBtn.title = '立即写回 DOCX 文件 (Ctrl+S)';
+        saveBtn.title = t('docx.saveTitle');
         saveBtn.addEventListener('click', () => saveDocxChanges({ silent: false }));
 
         left.append(editBtn, autoSaveBtn, saveBtn);
@@ -711,7 +641,7 @@
         const fitBtn = document.createElement('button');
         fitBtn.type = 'button';
         fitBtn.className = 'ws-btn-ghost';
-        fitBtn.textContent = zoomMode === 'fit' ? '适应宽度' : `${Math.round(customZoom * 100)}%`;
+        fitBtn.textContent = zoomMode === 'fit' ? t('viewer.fitWidth') : `${Math.round(customZoom * 100)}%`;
 
         const inBtn = document.createElement('button');
         inBtn.type = 'button';
@@ -744,7 +674,7 @@
         tocBtn.type = 'button';
         tocBtn.className = `ws-chip-btn ${showToc ? 'is-active' : ''}`;
         const tocIcon = global.WSIcons?.render ? global.WSIcons.render('ui-list', { size: 12 }) : '';
-        tocBtn.innerHTML = `${tocIcon}<span>大纲</span>`;
+        tocBtn.innerHTML = `${tocIcon}<span>${escapeHtml(t('docx.outline'))}</span>`;
         tocBtn.addEventListener('click', () => {
           showToc = !showToc;
           renderCurrentMode().catch((err) => {
@@ -767,7 +697,7 @@
         const avail = Math.max((stageEl.clientWidth || 440) - 32, 220);
         z = Math.min(Math.max(avail / naturalW, 0.35), 1.15);
         customZoom = z;
-        if (fitBtn) fitBtn.textContent = `适应 (${Math.round(z * 100)}%)`;
+        if (fitBtn) fitBtn.textContent = t('viewer.fitPercent', { percent: Math.round(z * 100) });
       } else if (fitBtn) {
         fitBtn.textContent = `${Math.round(z * 100)}%`;
       }
@@ -788,7 +718,7 @@
       stageEl.appendChild(wrapper);
 
       if (typeof global.docx?.renderAsync !== 'function' || !global.JSZip) {
-        throw makeVendorMissingError('离线 Word 排版引擎 (docx-preview / JSZip) 未加载');
+        throw makeVendorMissingError(t('docx.vendor', undefined, 'The offline Word layout engine (docx-preview / JSZip) is unavailable.'));
       }
 
       if (editMode && canEdit) {
@@ -820,7 +750,7 @@
           renderCurrentMode().catch((err) => {
             if (!destroyed && !ctx.isStale?.()) onRenderError?.(err);
           });
-          showToast?.('已开启「编辑」，点击段落或表格即可直接修改', 1800);
+          showToast?.(t('docx.editEnabled'), 1800);
         });
       }
       applyNativeZoom();
@@ -830,14 +760,14 @@
     }
 
     async function renderReaderDocx() {
-      onStatusBadge?.('mammoth 精简阅读');
+      onStatusBadge?.(t('docx.readerBadge'));
       stageEl.innerHTML = '';
       if (typeof global.mammoth?.convertToHtml !== 'function' || typeof global.DOMPurify?.sanitize !== 'function') {
-        throw makeVendorMissingError('离线 Word 阅读引擎 (mammoth / DOMPurify) 未加载');
+        throw makeVendorMissingError(t('docx.readerVendor', undefined, 'The offline Word reader (mammoth / DOMPurify) is unavailable.'));
       }
       const res = await global.mammoth.convertToHtml({ arrayBuffer: currentBuffer.slice(0) });
       if (destroyed || ctx.isStale?.()) return;
-      const safeHtml = global.DOMPurify.sanitize(res.value || '<p>（空白文档）</p>', {
+      const safeHtml = global.DOMPurify.sanitize(res.value || `<p>${escapeHtml(t('docx.empty'))}</p>`, {
         FORBID_TAGS: [
           'script',
           'iframe',
@@ -873,7 +803,7 @@
         toc.className = 'ws-reader-toc';
         const title = document.createElement('div');
         title.className = 'ws-reader-toc-title';
-        title.textContent = '文档大纲';
+        title.textContent = t('docx.outlineTitle');
         toc.appendChild(title);
 
         headings.forEach((h, idx) => {
@@ -882,7 +812,7 @@
           btn.type = 'button';
           btn.className = 'ws-toc-item';
           btn.style.paddingLeft = `${6 + (level - 1) * 10}px`;
-          btn.textContent = h.textContent?.trim() || `节 ${idx + 1}`;
+          btn.textContent = h.textContent?.trim() || t('docx.section', { number: idx + 1 });
           btn.addEventListener('click', () => {
             h.scrollIntoView({ behavior: 'smooth', block: 'start' });
           });
@@ -900,9 +830,9 @@
 
     async function renderPdfMode(myModeSeq = modeSeq) {
       const isPdfStale = () => destroyed || Boolean(ctx.isStale?.()) || myModeSeq !== modeSeq;
-      onStatusBadge?.('正在转换 Word PDF...');
+      onStatusBadge?.(t('docx.converting'));
       stageEl.innerHTML =
-        '<div class="ws-empty-welcome"><p>正在调用本地 Office / LibreOffice 转换高保真 PDF...</p></div>';
+        `<div class="ws-empty-welcome"><p>${escapeHtml(t('docx.convertingHelp'))}</p></div>`;
       const r = await apiFetch('/api/doc/convert', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -916,7 +846,7 @@
       if (isPdfStale()) return;
 
       if (data?.mode === 'pdf' && data.pdfUrl && mountPdfUrl) {
-        onStatusBadge?.(`${data.engine === 'cache' ? 'PDF 缓存' : data.engine} · 像素级`);
+        onStatusBadge?.(t('docx.pdfBadge', { engine: data.engine === 'cache' ? t('viewer.pdfCache') : data.engine }));
         buildToolbar();
         updateEditUi();
         const extraRight = document.createElement('div');
@@ -940,7 +870,7 @@
         }
         pdfCtrl = nextCtrl;
       } else {
-        onStatusBadge?.('PDF 转换不可用，已回退原生排版');
+        onStatusBadge?.(t('docx.pdfFallback'));
         viewMode = 'native';
         await renderCurrentMode();
       }
@@ -966,6 +896,7 @@
     }
 
     keyHandler = (e) => {
+      if (document.querySelector('dialog[open]')) return;
       if (destroyed || !canEdit) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         if (editMode || dirty) {

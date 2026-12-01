@@ -71,7 +71,6 @@ input::placeholder, textarea::placeholder {
 }
 
 .ws-tab-icon,
-.ws-produced-icon,
 .ws-pill-icon {
   display: inline-flex;
   align-items: center;
@@ -2530,6 +2529,20 @@ button.ws-md-empty:focus-visible {
   overflow: hidden;
 }
 
+.ws-preview-confirm {
+  width: min(420px, calc(100vw - 28px));
+  padding: 0;
+  color: var(--ws-fg);
+}
+
+.ws-preview-confirm::backdrop {
+  background: rgb(0 0 0 / 56%);
+}
+
+.ws-preview-confirm .ws-modal-body p {
+  margin: 0;
+}
+
 .ws-modal-header {
   display: flex;
   align-items: center;
@@ -3461,6 +3474,14 @@ td.ws-pptx-editable:focus {
   min-width: 0;
 }
 
+.ws-appearance-language-auto {
+  grid-column: 1 / -1;
+}
+
+.ws-appearance-language-grid .ws-appearance-option {
+  justify-content: space-between;
+}
+
 .ws-appearance-option,
 .ws-appearance-palette {
   position: relative;
@@ -3655,6 +3676,10 @@ td.ws-pptx-editable:focus {
   .ws-appearance-body {
     gap: 10px;
     padding: 10px;
+  }
+
+  .ws-appearance-language-grid {
+    gap: 6px;
   }
 }
 

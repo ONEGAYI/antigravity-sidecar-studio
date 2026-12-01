@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { extname, join, posix, resolve, sep } from 'node:path';
+import { extname, join, posix, resolve } from 'node:path';
+import { isUnderRoot, normalizeCase } from './security.mjs';
 
 export const STATIC_MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -44,11 +45,7 @@ function isNonEmptyDir(p) {
 }
 
 function isWithinDir(childPath, parentPath) {
-  const isWin = process.platform === 'win32';
-  const child = isWin ? childPath.toLowerCase() : childPath;
-  const parent = isWin ? parentPath.toLowerCase() : parentPath;
-  const prefix = parent.endsWith(sep) ? parent : `${parent}${sep}`;
-  return child.startsWith(prefix);
+  return isUnderRoot(childPath, parentPath) && normalizeCase(childPath) !== normalizeCase(parentPath);
 }
 
 export function getVendorManifest(studioDir) {
@@ -277,7 +274,7 @@ export function registerAllStaticAssets(app, ResponseClass, studioDir) {
   }
 
   // 2. Public frontend assets (registered as exact GET routes)
-  const requiredPublic = ['icons.js', 'styles.css', 'app.js', 'trajectory-view.js'];
+  const requiredPublic = ['shared.js', 'icons.js', 'styles.css', 'app.js', 'trajectory-view.js'];
   for (const rel of requiredPublic) {
     const p = join(publicDir, rel);
     if (!isExistingFile(p)) missing.push(p);

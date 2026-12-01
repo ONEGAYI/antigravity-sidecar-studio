@@ -50,6 +50,14 @@ export function isDocumentCategory(cat) {
   return cat === 'docx' || cat === 'xlsx' || cat === 'pptx' || cat === 'pdf' || cat === 'markdown';
 }
 
+export function isPreviewableCategory(cat) {
+  return isDocumentCategory(cat) || cat === 'image' || cat === 'video';
+}
+
+export function isPreviewableDocOrMedia(filename) {
+  return isPreviewableCategory(classifyFile(filename));
+}
+
 export function isIgnoredName(name) {
   if (!name) return false;
   if (DEFAULT_IGNORED_NAMES.has(name)) return true;

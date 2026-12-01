@@ -1,66 +1,10 @@
 (function (global) {
   'use strict';
 
+  const t = (key, params, fallback = key) => global.WSI18n?.t(key, params) ?? fallback;
+
   const DRAW_NS = 'http://schemas.openxmlformats.org/drawingml/2006/main';
-
-  function apiFetch(url, options) {
-    const f = global.sidecar && typeof global.sidecar.fetch === 'function'
-      ? global.sidecar.fetch.bind(global.sidecar)
-      : global.fetch.bind(global);
-    return f(url, options);
-  }
-
-  async function createHttpError(resp, prefix) {
-    let detail = '';
-    let payload = null;
-    try {
-      const raw = (await resp.text()).trim();
-      if (raw.startsWith('{')) {
-        payload = JSON.parse(raw);
-        if (typeof payload?.error === 'string' && payload.error.trim()) {
-          detail = payload.error.trim();
-        }
-      } else if (raw && raw.length <= 300) {
-        detail = raw;
-      }
-    } catch {}
-    const err = new Error(
-      detail ? `${prefix}: HTTP ${resp.status} (${detail})` : `${prefix}: HTTP ${resp.status}`
-    );
-    err.status = resp.status;
-    if (payload?.code) err.code = payload.code;
-    if (typeof payload?.canRequestExternalPreview === 'boolean') {
-      err.canRequestExternalPreview = payload.canRequestExternalPreview;
-    }
-    if (detail) err.serverError = detail;
-    return err;
-  }
-
-  function readEditableText(root) {
-    let out = '';
-    function walk(node, isBlockStart) {
-      if (!node) return;
-      if (node.nodeType === 3) {
-        out += node.nodeValue || '';
-        return;
-      }
-      if (node.nodeType !== 1) return;
-      const tag = node.tagName;
-      if (tag === 'BR') {
-        out += '\n';
-        return;
-      }
-      const isBlock = tag === 'DIV' || tag === 'P' || tag === 'LI';
-      if (isBlock && !isBlockStart && out.length > 0 && !out.endsWith('\n')) {
-        out += '\n';
-      }
-      for (let i = 0; i < node.childNodes.length; i++) {
-        walk(node.childNodes[i], false);
-      }
-    }
-    walk(root, true);
-    return out.replace(/\r\n/g, '\n');
-  }
+  const { apiFetch, createHttpError, escapeHtml, readEditableDomText: readEditableText } = global.WSShared;
 
   function extractRPrFromParagraph(pNode) {
     for (const child of pNode.children) {
@@ -308,7 +252,7 @@
 
   async function parsePptxBuffer(buffer, { blobUrls = [], isDestroyed = null } = {}) {
     if (typeof global.JSZip?.loadAsync !== 'function') {
-      const err = new Error('离线幻灯片解析引擎 (JSZip) 未加载');
+      const err = new Error(t('pptx.vendor'));
       err.code = 'VENDOR_MISSING';
       throw err;
     }
@@ -336,7 +280,7 @@
     };
 
     const presXml = await readText('ppt/presentation.xml');
-    if (!presXml) throw new Error('无效的 PPTX 文件（缺少 ppt/presentation.xml）');
+    if (!presXml) throw new Error(t('pptx.invalid'));
     const presDoc = parseXml(presXml);
     const sldSz = findDescendant(presDoc, 'sldSz');
     const slideCx = Number(sldSz?.getAttribute('cx') || 9144000);
@@ -619,12 +563,12 @@
     };
     registerCleanup?.(destroy);
 
-    onStatusBadge?.('正在解析幻灯片...');
+    onStatusBadge?.(t('pptx.loading'));
     const rawUrl = `/api/file/raw?path=${encodeURIComponent(file.path)}&conversationId=${encodeURIComponent(
       conversationId || ''
     )}&t=${Math.floor(file.mtimeMs || Date.now())}`;
     const resp = await apiFetch(rawUrl, { method: 'GET' });
-    if (!resp.ok) throw await createHttpError(resp, '读取 PPTX 失败');
+    if (!resp.ok) throw await createHttpError(resp, t('pptx.readFailed'));
     const buffer = await resp.arrayBuffer();
     if (destroyed || ctx.isStale?.()) {
       destroy();
@@ -643,7 +587,7 @@
     const canEdit = Boolean(onSaveFile && !parsed.hasMissingParts);
     if (parsed.hasMissingParts && onSaveFile) {
       editMode = false;
-      showToast?.('检测到 PPTX 存在缺失部件，已禁用写回保护文件完整性', 3000);
+      showToast?.(t('pptx.missingParts'), 3000);
     }
 
     const totalSlides = parsed.slides.length;
@@ -658,8 +602,8 @@
         currentSaveBtn.classList.toggle('is-dirty', dirty && !saving);
         currentSaveBtn.disabled = saving;
         const saveIcon = global.WSIcons?.render ? global.WSIcons.render('ui-save', { size: 12 }) : '';
-        const lbl = saving ? '保存中...' : dirty ? '保存 PPT *' : '保存 PPT';
-        currentSaveBtn.innerHTML = `${saveIcon}<span>${lbl}</span>`;
+        const lbl = saving ? t('viewer.saving') : dirty ? t('pptx.saveDirty') : t('pptx.save');
+      currentSaveBtn.innerHTML = `${saveIcon}<span>${escapeHtml(lbl)}</span>`;
       }
       if (currentAutoSaveBtn) {
         currentAutoSaveBtn.classList.toggle('is-hidden', !editMode && !dirty);
@@ -667,14 +611,14 @@
       }
       if (activeMode === 'ooxml') {
         if (dirty) {
-          onStatusBadge?.('编辑 · 未保存修改');
+          onStatusBadge?.(t('viewer.editDirty'));
         } else if (editMode) {
-          onStatusBadge?.('纯 JS 原位编辑（保存后同步 PDF）');
+          onStatusBadge?.(t('pptx.editBadge'));
         } else {
           onStatusBadge?.(
             pdfResult?.mode === 'pdf'
-              ? '纯 JS OOXML（已就绪高保真 PDF）'
-              : '纯 JS OOXML 渲染'
+              ? t('pptx.pdfReadyBadge')
+              : t('pptx.ooxmlBadge')
           );
         }
       }
@@ -702,8 +646,8 @@
           if (activeMode === 'ooxml') {
             updateEditControls();
           } else {
-            const eng = res.engine === 'cache' ? 'PDF 缓存' : res.engine;
-            onStatusBadge?.(`${eng} · 100% 像素级`);
+            const eng = res.engine === 'cache' ? t('viewer.pdfCache') : res.engine;
+            onStatusBadge?.(t('pptx.pdfBadge', { engine: eng }));
           }
         }
         return res;
@@ -715,7 +659,7 @@
     async function savePptxChanges({ silent = false, waitForPdf = false } = {}) {
       if (!canEdit || saving || !parsed?.zip) return;
       if (!dirty) {
-        if (!silent) showToast?.('当前 PPT 无未保存修改', 1200);
+        if (!silent) showToast?.(t('pptx.unchanged'), 1200);
         return;
       }
       if (autoSaveTimer) {
@@ -732,17 +676,17 @@
       try {
         const serializer = new XMLSerializer();
         for (const slide of slidesToWrite) {
-          if (!slide?.sPath || !slide?.sDoc) throw new Error('幻灯片 XML 部件不可用');
+          if (!slide?.sPath || !slide?.sDoc) throw new Error(t('pptx.slideUnavailable'));
           parsed.zip.file(slide.sPath, serializer.serializeToString(slide.sDoc));
         }
         for (const slide of notesToWrite) {
-          if (!slide?.notesPath || !slide?.nDoc) throw new Error('备注 XML 部件不可用');
+          if (!slide?.notesPath || !slide?.nDoc) throw new Error(t('pptx.notesUnavailable'));
           parsed.zip.file(slide.notesPath, serializer.serializeToString(slide.nDoc));
         }
 
         const out = await parsed.zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
         const encoder = global.WSModules?.uint8ToBase64;
-        if (!encoder) throw new Error('Base64 编码器未就绪');
+        if (!encoder) throw new Error(t('viewer.noEncoder'));
         const res = await onSaveFile({
           content: encoder(out),
           encoding: 'base64',
@@ -754,11 +698,11 @@
             for (const s of slidesToWrite) modifiedSlides.delete(s);
             for (const s of notesToWrite) modifiedNotesSlides.delete(s);
             dirty = false;
-            onStatusBadge?.('已保存 PPT · 后台同步像素级 PDF...');
+            onStatusBadge?.(t('pptx.saved'));
             updateEditControls();
             if (currentSaveBtn) {
               const saveIcon = global.WSIcons?.render ? global.WSIcons.render('ui-save', { size: 12 }) : '';
-              currentSaveBtn.innerHTML = `${saveIcon}<span>已保存</span>`;
+              currentSaveBtn.innerHTML = `${saveIcon}<span>${escapeHtml(t('viewer.saved'))}</span>`;
               if (justSavedTimer) clearTimeout(justSavedTimer);
               justSavedTimer = setTimeout(() => {
                 if (!destroyed) updateEditControls();
@@ -776,7 +720,7 @@
           }
         }
       } catch (err) {
-        showToast?.(`PPT 保存失败: ${err?.message || err}`, 2800);
+        showToast?.(t('pptx.saveFailed', { error: err?.message || err }), 2800);
       } finally {
         saving = false;
         if (!destroyed) updateEditControls();
@@ -875,7 +819,7 @@
           if (perRunEditable) {
             if (run.isField) {
               span.contentEditable = 'false';
-              span.title = '动态字段已保护为只读';
+              span.title = t('pptx.fieldReadOnly');
             } else if (run.tNode) {
               span.contentEditable = 'true';
               span.spellcheck = false;
@@ -966,7 +910,7 @@
                 const cellHasEditable = cellParas.some((p) => p.pNode && !p.hasUnsupportedNode);
                 if (interactive && editMode && canEdit && cellHasEditable) {
                   td.classList.add('ws-pptx-editable');
-                  td.title = '直接编辑单元格内容（保留多段与字段结构）';
+                  td.title = t('pptx.editCell');
                 }
                 renderParagraphsInto(td, cellParas, {
                   xmlDoc: slide.sDoc,
@@ -989,12 +933,12 @@
             tbl.appendChild(tr);
           }
           if (interactive && !editMode && canEdit) {
-            tbl.title = '双击表格进入「编辑」模式';
+            tbl.title = t('pptx.editTable');
             tbl.addEventListener('dblclick', (e) => {
               e.stopPropagation();
               editMode = true;
               mountOoxmlMode();
-              showToast?.('已开启「编辑」，可直接修改单元格与文本框', 1800);
+              showToast?.(t('pptx.editTableEnabled'), 1800);
             });
           }
           node.appendChild(tbl);
@@ -1003,12 +947,12 @@
           if (el.border) node.style.border = `1px solid ${el.border}`;
           node.style.padding = `${Math.max(2, Math.round(4 * scaleFactor))}px`;
           if (interactive && !editMode && canEdit && el.paragraphs.length > 0) {
-            node.title = '双击文本框进入「编辑」模式';
+            node.title = t('pptx.editText');
             node.addEventListener('dblclick', (e) => {
               e.stopPropagation();
               editMode = true;
               mountOoxmlMode();
-              showToast?.('已开启「编辑」，可直接修改幻灯片文字', 1800);
+              showToast?.(t('pptx.editTextEnabled'), 1800);
             });
           }
 
@@ -1039,7 +983,7 @@
         seg.className = 'ws-seg';
         const btnPdf = document.createElement('button');
         btnPdf.type = 'button';
-        btnPdf.textContent = '像素级 PDF';
+        btnPdf.textContent = t('viewer.highFidelityPdf');
         btnPdf.className = activeMode !== 'ooxml' ? 'is-active' : '';
         btnPdf.addEventListener('click', async () => {
           if (dirty) {
@@ -1051,7 +995,7 @@
 
         const btnJs = document.createElement('button');
         btnJs.type = 'button';
-        btnJs.textContent = '纯 JS / 备注';
+        btnJs.textContent = t('pptx.slidesAndNotes');
         btnJs.className = activeMode === 'ooxml' ? 'is-active' : '';
         btnJs.addEventListener('click', () => {
           activeMode = 'ooxml';
@@ -1071,14 +1015,14 @@
         currentEditBtn.type = 'button';
         currentEditBtn.className = `ws-chip-btn ${editMode && activeMode === 'ooxml' ? 'is-active' : ''}`;
         const editIcon = global.WSIcons?.render ? global.WSIcons.render('ui-edit', { size: 12 }) : '';
-        currentEditBtn.innerHTML = `${editIcon}<span>编辑</span>`;
-        currentEditBtn.title = '在幻灯片上直接点击文本框或表格单元格修改文字（保存后自动更新像素级 PDF）';
+        currentEditBtn.innerHTML = `${editIcon}<span>${escapeHtml(t('viewer.edit'))}</span>`;
+        currentEditBtn.title = t('pptx.editTitle');
         currentEditBtn.addEventListener('click', async () => {
           if (activeMode !== 'ooxml') {
             activeMode = 'ooxml';
             editMode = true;
             mountOoxmlMode();
-            showToast?.('已切换至编辑模式，保存后将自动同步像素级 PDF', 2000);
+            showToast?.(t('pptx.editMode'), 2000);
             return;
           }
           if (editMode && dirty) {
@@ -1091,7 +1035,7 @@
         currentAutoSaveBtn = document.createElement('button');
         currentAutoSaveBtn.type = 'button';
         currentAutoSaveBtn.className = `ws-chip-btn ${autoSave ? 'is-active' : ''}`;
-        currentAutoSaveBtn.textContent = '自动保存';
+        currentAutoSaveBtn.textContent = t('viewer.autoSave');
         currentAutoSaveBtn.addEventListener('click', () => {
           autoSave = !autoSave;
           updateEditControls();
@@ -1101,7 +1045,7 @@
         currentSaveBtn = document.createElement('button');
         currentSaveBtn.type = 'button';
         currentSaveBtn.className = 'ws-chip-btn';
-        currentSaveBtn.title = '立即保存 PPT (Ctrl+S)';
+        currentSaveBtn.title = t('pptx.saveTitle');
         currentSaveBtn.addEventListener('click', () => savePptxChanges({ silent: false }));
 
         right.append(currentEditBtn, currentAutoSaveBtn, currentSaveBtn);
@@ -1111,7 +1055,7 @@
       notesBtn.type = 'button';
       notesBtn.className = `ws-chip-btn ${showNotes ? 'is-active' : ''}`;
       const noteIcon = global.WSIcons?.render ? global.WSIcons.render('ui-note', { size: 12 }) : '';
-      notesBtn.innerHTML = `${noteIcon}<span>备注</span>`;
+      notesBtn.innerHTML = `${noteIcon}<span>${escapeHtml(t('pptx.notes'))}</span>`;
       notesBtn.addEventListener('click', () => {
         showNotes = !showNotes;
         notesBtn.classList.toggle('is-active', showNotes);
@@ -1145,7 +1089,7 @@
       drawer.innerHTML = '';
 
       const title = document.createElement('div');
-      title.innerHTML = `<strong style="color:var(--ws-muted);">第 ${slideIndex + 1} 页演讲者备注</strong>`;
+      title.innerHTML = `<strong style="color:var(--ws-muted);">${escapeHtml(t('pptx.notesHeading', { slide: slideIndex + 1 }))}</strong>`;
       drawer.appendChild(title);
 
       const noteParas = Array.isArray(slide?.notesParagraphs) ? slide.notesParagraphs : [];
@@ -1172,7 +1116,7 @@
         body.style.marginTop = '4px';
         body.innerHTML = slide?.notes
           ? slide.notes.replace(/</g, '&lt;').replace(/\n/g, '<br>')
-          : '<span style="color:var(--ws-muted);">（本页无演讲备注）</span>';
+          : `<span style="color:var(--ws-muted);">${escapeHtml(t('pptx.emptyNotes'))}</span>`;
         drawer.appendChild(body);
       }
     }
@@ -1188,12 +1132,12 @@
 
       onStatusBadge?.(
         dirty
-          ? '编辑 · 未保存修改'
+          ? t('viewer.editDirty')
           : editMode
-            ? '纯 JS 原位编辑（保存后同步 PDF）'
+            ? t('pptx.editBadge')
             : pdfResult?.mode === 'pdf'
-              ? '纯 JS OOXML（已就绪高保真 PDF）'
-              : '纯 JS OOXML 渲染'
+              ? t('pptx.pdfReadyBadge')
+              : t('pptx.ooxmlBadge')
       );
 
       toolbarEl.classList.remove('is-hidden');
@@ -1234,7 +1178,7 @@
 
       const drawCurrentSlide = () => {
         if (!totalSlides) {
-          slideStage.innerHTML = '<div class="ws-empty-welcome"><p>空白演示文稿</p></div>';
+          slideStage.innerHTML = `<div class="ws-empty-welcome"><p>${escapeHtml(t('pptx.empty'))}</p></div>`;
           pageInfo.textContent = '0 / 0';
           return;
         }
@@ -1304,6 +1248,7 @@
       });
 
       ooxmlKeyHandler = (e) => {
+        if (document.querySelector('dialog[open]')) return;
         if (
           ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) ||
           document.activeElement?.isContentEditable
@@ -1359,8 +1304,8 @@
         pdfCtrl = null;
       }
 
-      const engineLabel = pdfResult.engine === 'cache' ? 'PDF 缓存' : pdfResult.engine;
-      onStatusBadge?.(`${engineLabel} · 100% 像素级`);
+      const engineLabel = pdfResult.engine === 'cache' ? t('viewer.pdfCache') : pdfResult.engine;
+      onStatusBadge?.(t('pptx.pdfBadge', { engine: engineLabel }));
 
       const nextCtrl = await mountPdfUrl({
         url: pdfResult.pdfUrl,
@@ -1385,6 +1330,7 @@
     }
 
     globalKeyHandler = (e) => {
+      if (document.querySelector('dialog[open]')) return;
       if (destroyed || !canEdit) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         if (editMode || dirty || stageEl.contains(document.activeElement)) {
@@ -1398,7 +1344,7 @@
     mountOoxmlMode();
 
     if (activeMode !== 'ooxml') {
-      onStatusBadge?.('纯 JS 秒开 · 后台生成高保真 PDF...');
+      onStatusBadge?.(t('pptx.pdfInBackground'));
       requestDocConvert()
         .then(async (res) => {
           if (destroyed || ctx.isStale?.()) return;

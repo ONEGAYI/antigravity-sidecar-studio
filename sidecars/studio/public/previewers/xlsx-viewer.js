@@ -1,38 +1,9 @@
 (function (global) {
   'use strict';
 
-  function apiFetch(url, options) {
-    const f = global.sidecar && typeof global.sidecar.fetch === 'function'
-      ? global.sidecar.fetch.bind(global.sidecar)
-      : global.fetch.bind(global);
-    return f(url, options);
-  }
+  const t = (key, params, fallback = key) => global.WSI18n?.t(key, params) ?? fallback;
 
-  async function createHttpError(resp, prefix) {
-    let detail = '';
-    let payload = null;
-    try {
-      const raw = (await resp.text()).trim();
-      if (raw.startsWith('{')) {
-        payload = JSON.parse(raw);
-        if (typeof payload?.error === 'string' && payload.error.trim()) {
-          detail = payload.error.trim();
-        }
-      } else if (raw && raw.length <= 300) {
-        detail = raw;
-      }
-    } catch {}
-    const err = new Error(
-      detail ? `${prefix}: HTTP ${resp.status} (${detail})` : `${prefix}: HTTP ${resp.status}`
-    );
-    err.status = resp.status;
-    if (payload?.code) err.code = payload.code;
-    if (typeof payload?.canRequestExternalPreview === 'boolean') {
-      err.canRequestExternalPreview = payload.canRequestExternalPreview;
-    }
-    if (detail) err.serverError = detail;
-    return err;
-  }
+  const { apiFetch, createHttpError, escapeHtml } = global.WSShared;
 
   function colIndexToName(col) {
     let n = col + 1;
@@ -206,22 +177,22 @@
     registerCleanup?.(destroy);
 
     onStatusBadge?.(
-      isLegacyXls ? 'SheetJS · .xls 只读预览（防公式丢失）' : 'SheetJS · 双击单元格可编辑'
+      isLegacyXls ? t('xlsx.legacyReadonly') : t('xlsx.editHint')
     );
     const rawUrl = `/api/file/raw?path=${encodeURIComponent(file.path)}&conversationId=${encodeURIComponent(
       conversationId || ''
     )}&t=${Math.floor(file.mtimeMs || Date.now())}`;
     const resp = await apiFetch(rawUrl, { method: 'GET' });
-    if (!resp.ok) throw await createHttpError(resp, '读取表格失败');
+    if (!resp.ok) throw await createHttpError(resp, t('xlsx.readFailed'));
     const buf = await resp.arrayBuffer();
     if (destroyed || ctx.isStale?.()) return { getState: () => ({}), destroy };
 
     if (buf.byteLength > MAX_XLSX_PARSE_BYTES) {
-      throw new Error(`表格文件过大（${Math.round(buf.byteLength / 1024 / 1024)} MB > 32 MB 解析上限）`);
+      throw new Error(t('xlsx.sizeLimit', { size: Math.round(buf.byteLength / 1024 / 1024) }));
     }
 
     if (typeof global.XLSX?.read !== 'function' || !global.XLSX?.utils) {
-      const err = new Error('离线表格引擎 (SheetJS / xlsx) 未加载');
+      const err = new Error(t('xlsx.vendor'));
       err.code = 'VENDOR_MISSING';
       throw err;
     }
@@ -284,7 +255,7 @@
 
     const searchInput = document.createElement('input');
     searchInput.type = 'search';
-    searchInput.placeholder = '表内搜索...';
+    searchInput.placeholder = t('xlsx.search');
     searchInput.value = searchQuery;
     searchInput.style.cssText =
       'width:120px;background:var(--ws-bg);border:1px solid var(--ws-border);border-radius:5px;padding:3px 7px;font-size:11.5px;outline:none;';
@@ -296,13 +267,13 @@
     prevMatchBtn.type = 'button';
     prevMatchBtn.className = 'ws-btn-ghost';
     prevMatchBtn.textContent = '↑';
-    prevMatchBtn.title = '上一个匹配';
+    prevMatchBtn.title = t('viewer.previousMatch');
 
     const nextMatchBtn = document.createElement('button');
     nextMatchBtn.type = 'button';
     nextMatchBtn.className = 'ws-btn-ghost';
     nextMatchBtn.textContent = '↓';
-    nextMatchBtn.title = '下一个匹配';
+    nextMatchBtn.title = t('viewer.nextMatch');
 
     left.append(searchInput, matchLabel, prevMatchBtn, nextMatchBtn);
 
@@ -312,11 +283,11 @@
     const colSelect = document.createElement('select');
     colSelect.className = 'ws-select';
     colSelect.style.maxWidth = '96px';
-    colSelect.title = '选择筛选列';
+    colSelect.title = t('xlsx.filterColumn');
 
     const filterInput = document.createElement('input');
     filterInput.type = 'search';
-    filterInput.placeholder = '列筛选关键词...';
+    filterInput.placeholder = t('xlsx.filterSearch');
     filterInput.value = filterQuery;
     filterInput.style.cssText =
       'width:105px;background:var(--ws-bg);border:1px solid var(--ws-border);border-radius:5px;padding:3px 7px;font-size:11.5px;outline:none;';
@@ -324,30 +295,30 @@
     const freezeBtn = document.createElement('button');
     freezeBtn.type = 'button';
     freezeBtn.className = `ws-chip-btn ${freezeCol1 ? 'is-active' : ''}`;
-    freezeBtn.textContent = '冻结首列';
+    freezeBtn.textContent = t('xlsx.freeze');
 
     const addRowBtn = document.createElement('button');
     addRowBtn.type = 'button';
     addRowBtn.className = 'ws-chip-btn';
-    addRowBtn.textContent = '+ 行';
-    addRowBtn.title = '在当前工作表末尾追加一行';
+    addRowBtn.textContent = t('xlsx.addRow');
+    addRowBtn.title = t('xlsx.addRowTitle');
 
     const addColBtn = document.createElement('button');
     addColBtn.type = 'button';
     addColBtn.className = 'ws-chip-btn';
-    addColBtn.textContent = '+ 列';
-    addColBtn.title = '在当前工作表右侧追加一列';
+    addColBtn.textContent = t('xlsx.addColumn');
+    addColBtn.title = t('xlsx.addColumnTitle');
 
     const autoSaveBtn = document.createElement('button');
     autoSaveBtn.type = 'button';
     autoSaveBtn.className = `ws-chip-btn ${autoSave ? 'is-active' : ''}`;
-    autoSaveBtn.textContent = '自动保存';
-    autoSaveBtn.title = '修改单元格后 1 秒自动写回文件';
+    autoSaveBtn.textContent = t('viewer.autoSave');
+    autoSaveBtn.title = t('xlsx.autoSaveTitle');
 
     const saveBtn = document.createElement('button');
     saveBtn.type = 'button';
     saveBtn.className = 'ws-chip-btn';
-    saveBtn.title = '立即保存表格 (Ctrl+S)';
+    saveBtn.title = t('xlsx.saveTitle');
 
     const quoteSelBtn = document.createElement('button');
     quoteSelBtn.type = 'button';
@@ -356,7 +327,7 @@
     const quoteIconWrap = document.createElement('span');
     quoteIconWrap.innerHTML = quoteIcon;
     const quoteSelLabel = document.createElement('span');
-    quoteSelLabel.textContent = '引用选区';
+    quoteSelLabel.textContent = t('xlsx.quoteSelection');
     quoteSelBtn.append(quoteIconWrap, quoteSelLabel);
 
     if (canEdit) {
@@ -390,19 +361,19 @@
         saveBtn.classList.toggle('is-dirty', dirty && !saving);
         saveBtn.disabled = saving;
         const saveIcon = global.WSIcons?.render ? global.WSIcons.render('ui-save', { size: 12 }) : '';
-        const lbl = saving ? '保存中...' : dirty ? '保存 *' : '保存';
-        saveBtn.innerHTML = `${saveIcon}<span>${lbl}</span>`;
+        const lbl = saving ? t('viewer.saving') : dirty ? t('viewer.saveDirty') : t('viewer.save');
+        saveBtn.innerHTML = `${saveIcon}<span>${escapeHtml(lbl)}</span>`;
       }
       if (isLegacyXls) {
-        onStatusBadge?.('SheetJS · .xls 只读预览（防公式丢失）');
+        onStatusBadge?.(t('xlsx.legacyReadonly'));
       } else if (isCsv && csvMeta?.encoding && csvMeta.encoding !== 'utf8') {
-        onStatusBadge?.(`SheetJS · ${csvMeta.encoding.toUpperCase()} CSV 只读预览（防编码损坏）`);
+        onStatusBadge?.(t('xlsx.csvReadonly', { encoding: csvMeta.encoding.toUpperCase() }));
       } else if (dirty) {
-        onStatusBadge?.('SheetJS · 未保存修改');
+        onStatusBadge?.(t('xlsx.unsaved'));
       } else if (isSheetTruncated) {
-        onStatusBadge?.('SheetJS · 大表已截断预览（禁止增删行列）');
+        onStatusBadge?.(t('xlsx.truncated'));
       } else {
-        onStatusBadge?.('SheetJS · 双击单元格可编辑');
+        onStatusBadge?.(t('xlsx.editHint'));
       }
     }
 
@@ -410,7 +381,7 @@
       if (!canEdit || saving) return;
       activeEditFinish?.(true);
       if (!dirty) {
-        if (!silent) showToast?.('当前表格无未保存修改', 1200);
+        if (!silent) showToast?.(t('xlsx.unchanged'), 1200);
         return;
       }
       if (autoSaveTimer) {
@@ -431,7 +402,7 @@
         } else {
           const out = global.XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
           const encoder = global.WSModules?.uint8ToBase64;
-          if (!encoder) throw new Error('Base64 编码器未就绪');
+          if (!encoder) throw new Error(t('viewer.noEncoder'));
           res = await onSaveFile({
             content: encoder(new Uint8Array(out)),
             encoding: 'base64',
@@ -443,7 +414,7 @@
             dirty = false;
             updateSaveUi();
             const saveIcon = global.WSIcons?.render ? global.WSIcons.render('ui-save', { size: 12 }) : '';
-            saveBtn.innerHTML = `${saveIcon}<span>已保存</span>`;
+            saveBtn.innerHTML = `${saveIcon}<span>${escapeHtml(t('viewer.saved'))}</span>`;
             if (justSavedTimer) clearTimeout(justSavedTimer);
             justSavedTimer = setTimeout(() => {
               if (!destroyed) updateSaveUi();
@@ -455,7 +426,7 @@
           }
         }
       } catch (err) {
-        showToast?.(`保存失败: ${err?.message || err}`, 2600);
+        showToast?.(t('file.saveFailed', { error: err?.message || err }), 2600);
       } finally {
         saving = false;
         if (!destroyed) updateSaveUi();
@@ -472,14 +443,14 @@
     }
 
     function rebuildColSelect() {
-      colSelect.innerHTML = '<option value="-1">全部列</option>';
+      colSelect.innerHTML = `<option value="-1">${escapeHtml(t('xlsx.allColumns'))}</option>`;
       const headerRow = currentMatrix[0]?.cells || [];
       for (let c = 0; c < maxCol; c++) {
         const opt = document.createElement('option');
         opt.value = String(c);
         const colName = colIndexToName(c);
         const hint = headerRow[c] ? ` (${String(headerRow[c]).slice(0, 10)})` : '';
-        opt.textContent = `${colName}列${hint}`;
+        opt.textContent = t('xlsx.columnLabel', { column: colName, hint });
         colSelect.appendChild(opt);
       }
       colSelect.value = filterCol >= 0 && filterCol < maxCol ? String(filterCol) : '-1';
@@ -543,11 +514,11 @@
       addRowBtn.disabled = isSheetTruncated;
       addColBtn.disabled = isSheetTruncated;
       if (isSheetTruncated) {
-        addRowBtn.title = '工作表超过预览截断上限，已禁用追加行';
-        addColBtn.title = '工作表超过预览截断上限，已禁用追加列';
+        addRowBtn.title = t('xlsx.addRowDisabled');
+        addColBtn.title = t('xlsx.addColumnDisabled');
       } else {
-        addRowBtn.title = '在当前工作表末尾追加一行';
-        addColBtn.title = '在当前工作表右侧追加一列';
+        addRowBtn.title = t('xlsx.addRowTitle');
+        addColBtn.title = t('xlsx.addColumnTitle');
       }
       maxCol = cEnd - cStart + 1;
       currentMerges = (ws['!merges'] || []).map((m) => ({
@@ -719,7 +690,7 @@
       const info = buildSelectionMarkdown();
       if (info) {
         quoteSelBtn.classList.remove('is-hidden');
-        quoteSelLabel.textContent = `引用 ${info.locationLabel}`;
+        quoteSelLabel.textContent = t('xlsx.quoteRange', { range: info.locationLabel });
       }
     }
 
@@ -736,7 +707,7 @@
     function renderTable() {
       scrollEl.innerHTML = '';
       if (!currentMatrix.length || maxCol === 0) {
-        scrollEl.innerHTML = '<div class="ws-empty-welcome"><p>此工作表暂无数据</p></div>';
+        scrollEl.innerHTML = `<div class="ws-empty-welcome"><p>${escapeHtml(t('xlsx.empty'))}</p></div>`;
         matchLabel.textContent = '';
         return;
       }
@@ -791,7 +762,7 @@
         th.textContent = colIndexToName(c);
         if (c === 0) th.className = 'ws-col-1';
         th.style.cursor = 'pointer';
-        th.title = '点击选中整列（已加载行）';
+        th.title = t('xlsx.selectColumn');
         th.addEventListener('click', () => {
           selectedRange = { r1: 0, c1: c, r2: slice.length - 1, c2: c };
           applySelectionStyles(table);
@@ -813,7 +784,7 @@
         rowTh.className = 'ws-xlsx-row-idx';
         rowTh.textContent = String(r + 1);
         rowTh.style.cursor = 'pointer';
-        rowTh.title = '点击选中整行';
+        rowTh.title = t('xlsx.selectRow');
         rowTh.addEventListener('click', () => {
           selectedRange = { r1: r, c1: 0, r2: r, c2: maxCol - 1 };
           applySelectionStyles(table);
@@ -852,7 +823,7 @@
           });
 
           if (canEdit) {
-            td.title = '双击直接编辑单元格';
+            td.title = t('xlsx.editCell');
             td.addEventListener('dblclick', (e) => {
               e.stopPropagation();
               startCellEdit(td, r, c, table);
@@ -872,7 +843,7 @@
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'ws-btn-ghost';
-        btn.textContent = `已加载 ${slice.length} / ${visibleRows.length} 行 · 继续加载 500 行`;
+        btn.textContent = t('xlsx.loadRows', { loaded: slice.length, total: visibleRows.length });
         btn.addEventListener('click', () => {
           rowLimit += 500;
           renderTable();
@@ -882,10 +853,10 @@
       }
 
       if (sQuery) {
-        matchLabel.textContent = matchCells.length ? `0/${matchCells.length}` : '0 匹配';
+        matchLabel.textContent = matchCells.length ? `0/${matchCells.length}` : t('xlsx.noMatches');
         if (matchCells.length > 0) focusMatch(0);
       } else {
-        matchLabel.textContent = `${visibleRows.length} 行`;
+        matchLabel.textContent = t('xlsx.rowCount', { count: visibleRows.length });
       }
 
       applySelectionStyles(table);
@@ -904,7 +875,7 @@
         if (anchorTd) {
           startCellEdit(anchorTd, anchor.r, anchor.c, table);
         } else {
-          showToast?.('当前为合并单元格的非主格，请清除筛选后编辑左上角主格', 2200);
+          showToast?.(t('xlsx.mergedCell'), 2200);
         }
         return;
       }
@@ -1077,6 +1048,7 @@
     });
 
     keyHandler = (e) => {
+      if (document.querySelector('dialog[open]')) return;
       if (destroyed || !canEdit) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         if (dirty || scrollEl.contains(document.activeElement)) {

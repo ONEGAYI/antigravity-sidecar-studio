@@ -1,40 +1,27 @@
 (function (global) {
   'use strict';
 
-  function apiFetch(url, options) {
-    const f = global.sidecar && typeof global.sidecar.fetch === 'function'
-      ? global.sidecar.fetch.bind(global.sidecar)
-      : global.fetch.bind(global);
-    return f(url, options);
-  }
+  const t = (key, params, fallback = key) => global.WSI18n?.t(key, params) ?? fallback;
 
-  function escapeHtml(s) {
-    return String(s ?? '').replace(/[&<>"']/g, (c) => ({
-      '&': '&amp;',
-      '<': '&lt;',
-      '>': '&gt;',
-      '"': '&quot;',
-      "'": '&#39;',
-    }[c]));
-  }
+  const { apiFetch, escapeHtml } = global.WSShared;
 
   function fmtClock(iso) {
     if (!iso) return '';
     try {
       const d = new Date(iso);
       if (Number.isNaN(d.getTime())) return iso;
-      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      return d.toLocaleTimeString(global.WSI18n?.getLocale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     } catch {
       return iso;
     }
   }
 
   const ROLE_META = {
-    user: { icon: 'ui-user', label: '用户输入' },
-    assistant: { icon: 'ui-bot', label: '模型回复' },
-    error: { icon: 'ui-error', label: '错误' },
-    tool_result: { icon: 'ui-inbox', label: '工具输出' },
-    system: { icon: 'ui-gear', label: '系统' },
+    user: { icon: 'ui-user', label: t('trajectory.user') },
+    assistant: { icon: 'ui-bot', label: t('trajectory.assistant') },
+    error: { icon: 'ui-error', label: t('trajectory.error') },
+    tool_result: { icon: 'ui-inbox', label: t('trajectory.toolOutput') },
+    system: { icon: 'ui-gear', label: t('trajectory.system') },
   };
 
   function iconHtml(name, size = 13) {
@@ -211,7 +198,7 @@
           createLazyDetails({
             detailKey: `${step.step_index}:thinking`,
             iconName: 'ui-thinking',
-            labelText: `思考过程${heading}`,
+            labelText: t('trajectory.thinkingHeading', { heading }),
             getBodyText: () => thinkingText,
           })
         );
@@ -235,7 +222,7 @@
           createLazyDetails({
             detailKey: `${step.step_index}:tool_result`,
             iconName: 'ui-inbox',
-            labelText: `工具返回 (${contentText.length} 字符)`,
+            labelText: t('trajectory.resultLength', { count: contentText.length }),
             getBodyText: () => contentText,
           })
         );
@@ -259,10 +246,10 @@
         btn.type = 'button';
         btn.className = 'ws-chip-btn';
         btn.style.marginTop = '6px';
-        btn.innerHTML = `${iconHtml('ui-expand', 12)}<span>已截断 (${escapeHtml(step.truncated_fields.join(', '))}) · 点击按需加载全文</span>`;
+        btn.innerHTML = `${iconHtml('ui-expand', 12)}<span>${escapeHtml(t('trajectory.loadFull', { fields: step.truncated_fields.join(', ') }))}</span>`;
         btn.addEventListener('click', async () => {
           btn.disabled = true;
-          btn.textContent = '正在读取 transcript_full.jsonl...';
+          btn.textContent = t('trajectory.loadingFull');
           const reqConvId = resolvedConvId || getConversationId() || '';
           try {
             const r = await apiFetch(
@@ -282,15 +269,15 @@
               card.replaceWith(renderStepCard(step));
               showToast?.(
                 json.detail.fromFullFile
-                  ? '已从 transcript_full.jsonl 加载完整步骤'
-                  : '已加载完整步骤'
+                  ? t('trajectory.fullFromFile')
+                  : t('trajectory.fullLoaded')
               );
             } else {
-              btn.textContent = '未找到完整记录';
+              btn.textContent = t('trajectory.fullMissing');
             }
           } catch (err) {
             btn.disabled = false;
-            btn.textContent = `加载失败: ${err.message}`;
+            btn.textContent = t('trajectory.fullFailed', { error: err.message });
           }
         });
         card.appendChild(btn);
@@ -303,7 +290,7 @@
           const chip = document.createElement('button');
           chip.type = 'button';
           chip.className = 'ws-doc-pill';
-          chip.title = `点击预览 ${f.path}`;
+          chip.title = t('trajectory.openFile', { path: f.path });
           chip.innerHTML = `<span class="ws-pill-icon">${fileIconHtml(f, 14)}</span><span class="ws-doc-pill-name">${escapeHtml(f.name)}</span>`;
           chip.addEventListener('click', () => onOpenFile?.(f));
           filesBar.appendChild(chip);
@@ -325,8 +312,8 @@
         const empty = document.createElement('div');
         empty.className = 'ws-traj-empty';
         empty.textContent = steps.length
-          ? '当前筛选条件下没有匹配的轨迹步骤'
-          : '当前会话暂无 transcript.jsonl 轨迹记录';
+          ? t('trajectory.noMatches')
+          : t('trajectory.empty');
         listEl.appendChild(empty);
         return;
       }
@@ -423,11 +410,11 @@
         resolvedConvId = nextConvId;
         convSource = data.source || '';
         if (resolvedConvId) {
-          const tag = convSource === 'host' ? '当前对话' : '最新活跃对话';
-          convLabelEl.textContent = `${tag}: ${resolvedConvId.slice(0, 8)}… (${steps.length || data.totalLines || 0} 步)`;
+          const tag = convSource === 'host' ? t('trajectory.current') : t('trajectory.latest');
+          convLabelEl.textContent = t('trajectory.conversationSummary', { label: tag, id: resolvedConvId.slice(0, 8), count: steps.length || data.totalLines || 0 });
           convLabelEl.title = resolvedConvId;
         } else {
-          convLabelEl.textContent = '未检测到活跃会话日志';
+          convLabelEl.textContent = t('trajectory.noActive');
         }
 
         if (data.unchanged && !convChanged) return;
@@ -443,8 +430,8 @@
           appendSteps(data.steps, { scrollBottom: true });
         }
         if (resolvedConvId) {
-          const tag = convSource === 'host' ? '当前对话' : '最新活跃对话';
-          convLabelEl.textContent = `${tag}: ${resolvedConvId.slice(0, 8)}… (${steps.length} 步)`;
+          const tag = convSource === 'host' ? t('trajectory.current') : t('trajectory.latest');
+          convLabelEl.textContent = t('trajectory.conversationSummary', { label: tag, id: resolvedConvId.slice(0, 8), count: steps.length });
         }
       } catch (err) {
         console.warn('Transcript poll failed:', err);

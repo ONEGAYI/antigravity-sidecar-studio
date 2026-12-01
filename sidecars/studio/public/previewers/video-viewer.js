@@ -1,6 +1,8 @@
 (function (global) {
   'use strict';
 
+  const t = (key, params, fallback = key) => global.WSI18n?.t(key, params) ?? fallback;
+
   function element(tag, className, text) {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -32,7 +34,7 @@
       onStatusBadge, onQuoteRequest, isStale, showToast, registerCleanup,
     } = ctx;
     if (isStale?.()) return null;
-    onStatusBadge?.('MP4 视频');
+    onStatusBadge?.(t('video.badge', undefined, 'MP4 Video'));
 
     const query = new URLSearchParams({ path: file.path, conversationId: conversationId || '' });
     if (getWorkspaceGen) query.set('workspaceGen', String(getWorkspaceGen()));
@@ -45,14 +47,14 @@
     const shell = element('div', 'ws-video-shell');
     shell.tabIndex = 0;
     shell.setAttribute('role', 'region');
-    shell.setAttribute('aria-label', '视频预览（空格播放或暂停，左右键跳转，M 静音）');
+    shell.setAttribute('aria-label', t('video.previewLabel', undefined, 'Video preview (Space to play or pause, arrow keys to seek, M to mute)'));
     const viewport = element('div', 'ws-video-viewport');
     const frame = element('div', 'ws-video-frame');
     const video = element('video', 'ws-video-el');
     video.controls = true;
     video.playsInline = true;
     video.preload = 'metadata';
-    video.setAttribute('aria-label', file.name || 'MP4 视频');
+    video.setAttribute('aria-label', file.name || t('video.badge', undefined, 'MP4 Video'));
     frame.append(video);
     viewport.append(frame);
     shell.append(viewport);
@@ -71,12 +73,12 @@
         if (video.paused || video.ended) await video.play();
         else video.pause();
       } catch {
-        if (live()) showToast?.('暂时无法播放视频，请重试或使用「本地打开」');
+        if (live()) showToast?.(t('video.playFailed', undefined, 'Could not play this video. Try again or select Open Locally.'));
       }
     }
-    const playButton = button('播放', togglePlayback);
+    const playButton = button(t('video.play', undefined, 'Play'), togglePlayback);
     const speedSelect = element('select', 'ws-video-select');
-    speedSelect.setAttribute('aria-label', '播放速度');
+    speedSelect.setAttribute('aria-label', t('video.speed', undefined, 'Playback speed'));
     for (const rate of [0.5, 0.75, 1, 1.25, 1.5, 2]) {
       const option = element('option', '', `${rate}x`);
       option.value = String(rate);
@@ -85,20 +87,20 @@
     speedSelect.addEventListener('change', () => {
       if (live()) video.playbackRate = Number(speedSelect.value);
     }, { signal });
-    const loopButton = button('循环', () => {
+    const loopButton = button(t('video.loop', undefined, 'Loop'), () => {
       video.loop = !video.loop;
       syncControls();
     });
-    const muteButton = button('静音', () => { video.muted = !video.muted; });
+    const muteButton = button(t('video.mute', undefined, 'Mute'), () => { video.muted = !video.muted; });
     const meta = element('span', 'ws-video-meta');
     leftToolbar.append(playButton, speedSelect, loopButton, muteButton);
     rightToolbar.append(meta);
     if (typeof onQuoteRequest === 'function') {
-      rightToolbar.append(button('引用时间点', () => {
+      rightToolbar.append(button(t('video.quoteTime', undefined, 'Quote Timestamp'), () => {
         const time = formatTime(video.currentTime || 0);
         onQuoteRequest({
           text: `${file.name || file.path.split(/[\\/]/).pop()} @ ${time}`,
-          locationLabel: `视频 ${time}`,
+          locationLabel: t('video.timestamp', { time }, `Video ${time}`),
         });
       }));
     }
@@ -109,7 +111,7 @@
     }
     function syncControls() {
       if (!live()) return;
-      playButton.textContent = video.paused || video.ended ? '播放' : '暂停';
+      playButton.textContent = video.paused || video.ended ? t('video.play', undefined, 'Play') : t('video.pause', undefined, 'Pause');
       setPressed(loopButton, video.loop);
       setPressed(muteButton, video.muted);
       const rate = String(video.playbackRate);
@@ -147,8 +149,8 @@
       const card = element('div', 'ws-video-error');
       card.setAttribute('role', 'status');
       card.append(
-        element('strong', '', '视频加载或解码失败'),
-        element('p', '', '文件可能无法访问，或使用了当前浏览器不支持的编码（如 HEVC/H.265）。请点击上方「本地打开」使用本机默认应用尝试播放。')
+        element('strong', '', t('video.error', undefined, 'Could Not Load or Decode Video')),
+        element('p', '', t('video.errorHelp', undefined, 'The file may be inaccessible or use an unsupported codec such as HEVC/H.265. Select Open Locally to try playing it in your default app.'))
       );
       frame.querySelector('.ws-video-error')?.remove();
       frame.append(card);

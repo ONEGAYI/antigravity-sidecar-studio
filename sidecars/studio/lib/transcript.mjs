@@ -17,10 +17,9 @@ import {
   normalizeCase,
   uriToLocalPath,
 } from './security.mjs';
-import { classifyFile, isDocumentCategory } from './workspace.mjs';
+import { classifyFile, isPreviewableCategory, isPreviewableDocOrMedia } from './workspace.mjs';
 
 const UUID_FILE_RE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(?:lock|pbtxt)$/i;
-const DOC_FILE_EXT_RE = /\.(docx|xlsx|xls|csv|pptx|pdf|md|markdown|png|jpe?g|gif|webp|svg|mp4)$/i;
 const WIN_PATH_RE = /([A-Za-z]:\\[^\s"'`<>|*?]+?\.[A-Za-z0-9]{1,10})/g;
 const UNIX_OR_URI_PATH_RE = /file:\/\/\/[^\s"'`<>)]+/gi;
 const WRITE_TOOLS = new Set([
@@ -189,7 +188,7 @@ function buildFileMeta(absPath, workspaceRoots) {
     relPath,
     ext: extname(name).toLowerCase(),
     category,
-    isDoc: isDocumentCategory(category) || category === 'image' || category === 'video',
+    isDoc: isPreviewableCategory(category),
     size: st.size,
     mtimeMs: st.mtimeMs,
     uri: localPathToUri(absPath),
@@ -248,7 +247,7 @@ function extractFilesFromStep(step, ctx) {
       if (args.CommandLine) {
         const cmd = unquoteArg(args.CommandLine);
         for (const p of extractPathsFromText(cmd)) {
-          if (DOC_FILE_EXT_RE.test(p)) addRaw(p, tc.name || '');
+          if (isPreviewableDocOrMedia(p)) addRaw(p, tc.name || '');
         }
       }
     }
@@ -261,7 +260,7 @@ function extractFilesFromStep(step, ctx) {
   }
 
   for (const p of extractPathsFromText(step.content || '')) {
-    if (DOC_FILE_EXT_RE.test(p) || /\\/.test(p)) addRaw(p, 'content');
+    if (isPreviewableDocOrMedia(p) || /\\/.test(p)) addRaw(p, 'content');
   }
 
   return Array.from(seen.values());
@@ -653,7 +652,7 @@ export function extractProducedDocs(
           if (!args[k]) continue;
           const resolved = resolveCandidateFile(unquoteArg(args[k]), ctx);
           if (!resolved) continue;
-          if (isWrite || DOC_FILE_EXT_RE.test(resolved)) {
+          if (isWrite || isPreviewableDocOrMedia(resolved)) {
             upsertDoc(resolved, {
               tool: toolName,
               createdAt,
@@ -665,7 +664,7 @@ export function extractProducedDocs(
         if (toolName === 'run_command' && args.CommandLine) {
           const cmd = unquoteArg(args.CommandLine);
           for (const p of extractPathsFromText(cmd)) {
-            if (!DOC_FILE_EXT_RE.test(p)) continue;
+            if (!isPreviewableDocOrMedia(p)) continue;
             const resolved = resolveCandidateFile(p, ctx);
             if (resolved) {
               upsertDoc(resolved, {
@@ -682,7 +681,7 @@ export function extractProducedDocs(
 
     if (step.type === 'PLANNER_RESPONSE' && typeof step.content === 'string') {
       for (const p of extractPathsFromText(step.content)) {
-        if (!DOC_FILE_EXT_RE.test(p)) continue;
+        if (!isPreviewableDocOrMedia(p)) continue;
         const resolved = resolveCandidateFile(p, ctx);
         if (resolved) {
           upsertDoc(resolved, {
@@ -702,7 +701,7 @@ export function extractProducedDocs(
       for (const entry of readdirSync(brainDir, { withFileTypes: true })) {
         if (entry.name.startsWith('.')) continue;
         const full = join(brainDir, entry.name);
-        if (entry.isFile() && DOC_FILE_EXT_RE.test(entry.name)) {
+        if (entry.isFile() && isPreviewableDocOrMedia(entry.name)) {
           if (security.isAllowedPath(full, { appDataDir, convId: conversationId })) {
             upsertDoc(full, { tool: 'artifact', stepIndex: 0, priority: 2 });
           }

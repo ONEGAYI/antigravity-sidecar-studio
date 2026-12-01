@@ -1,6 +1,10 @@
 (function (global) {
   'use strict';
 
+  const t = (key, params, fallback = key) => global.WSI18n?.t(key, params) ?? fallback;
+
+  const { apiFetch, createHttpError } = global.WSShared;
+
   const MAX_HISTORY = 25;
   const MAX_RASTER_HISTORY_BYTES = 256 * 1024 * 1024;
   const MAX_CANVAS_SIDE = 32767;
@@ -21,32 +25,6 @@
   const PIN_COLOR = '#1677ff';
   const FONT = '"Segoe UI", "Microsoft YaHei", sans-serif';
   const CROP_HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
-
-  async function createHttpError(resp, prefix) {
-    let detail = '';
-    let payload = null;
-    try {
-      const raw = (await resp.text()).trim();
-      if (raw.startsWith('{')) {
-        payload = JSON.parse(raw);
-        if (typeof payload?.error === 'string' && payload.error.trim()) {
-          detail = payload.error.trim();
-        }
-      } else if (raw && raw.length <= 300) {
-        detail = raw;
-      }
-    } catch {}
-    const err = new Error(
-      detail ? `${prefix}: HTTP ${resp.status} (${detail})` : `${prefix}: HTTP ${resp.status}`
-    );
-    err.status = resp.status;
-    if (payload?.code) err.code = payload.code;
-    if (typeof payload?.canRequestExternalPreview === 'boolean') {
-      err.canRequestExternalPreview = payload.canRequestExternalPreview;
-    }
-    if (detail) err.serverError = detail;
-    return err;
-  }
 
   function element(tag, className, text) {
     const node = document.createElement(tag);
@@ -77,7 +55,7 @@
       !Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 ||
       width > MAX_CANVAS_SIDE || height > MAX_CANVAS_SIDE || width * height > MAX_CANVAS_PIXELS
     ) {
-      throw new Error('图片尺寸超出画布限制（单边 32767 px，约 3355 万像素）');
+      throw new Error(t('image.canvasLimit'));
     }
     const canvas = element('canvas');
     canvas.width = width;
@@ -105,7 +83,7 @@
       }
       signal.addEventListener('abort', abort, { once: true });
       image.onload = () => finish();
-      image.onerror = () => finish(new Error('无法解码此图片'));
+      image.onerror = () => finish(new Error(t('image.decodeFailed')));
       image.src = url;
     });
   }
@@ -114,9 +92,9 @@
     return new Promise((resolve, reject) => {
       canvas.toBlob((blob) => {
         if (!blob?.size || blob.type !== mime) {
-          reject(new Error('当前浏览器无法用 ' + mime + ' 编码图片'));
+          reject(new Error(t('image.encodeUnsupported', { mime })));
         } else if (blob.size > MAX_EXPORT_BYTES) {
-          reject(new Error('导出的图片超过 128 MiB'));
+          reject(new Error(t('image.exportTooLarge')));
         } else {
           resolve(blob);
         }
@@ -285,21 +263,21 @@
       return fence + ' ' + path + ' ' + fence;
     }
     const lines = [
-      '请查看我在图片中的圈选与修改意见：',
-      '- 原图：' + inlineCode(originalPath),
-      '- 标注图：' + inlineCode(annotatedPath) + '（尺寸 ' + width + 'x' + height + '）',
+      t('image.promptIntro'),
+      t('image.promptOriginal', { file: inlineCode(originalPath) }),
+      t('image.promptAnnotated', { file: inlineCode(annotatedPath), width, height }),
     ];
     if (!pins.length) {
-      lines.push('- 已直接在标注图中用画笔/图形圈选，请结合图像上的标注处理');
+      lines.push(t('image.promptDrawing'));
     } else {
-      lines.push('- 批注列表：');
+      lines.push(t('image.promptNotes'));
       pins.forEach((pin, index) => {
         const r = pin.region;
         const location = r
-          ? '区域 x:' + Math.round(r.x) + ', y:' + Math.round(r.y) + ', w:' + Math.round(r.w) + ', h:' + Math.round(r.h)
-          : '点 x:' + Math.round(pin.x) + ', y:' + Math.round(pin.y);
+          ? t('image.promptRegion', { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.w), height: Math.round(r.h) })
+          : t('image.promptPoint', { x: Math.round(pin.x), y: Math.round(pin.y) });
         lines.push('  ' + (index + 1) + '. #' + pin.id + ' [' + location + ']：' +
-          (pin.text.replace(/\r?\n/g, '\n     ') || '（无文字）'));
+          (pin.text.replace(/\r?\n/g, '\n     ') || t('image.promptNoText')));
       });
     }
     return lines.join('\n');
@@ -335,11 +313,10 @@
     if (!live()) return null;
     let original, sourceVersion, sourceMtime;
     try {
-      const apiFetch = global.sidecar?.fetch?.bind(global.sidecar) || global.fetch.bind(global);
       const query = new URLSearchParams({ path: file.path, conversationId: conversationId || '' });
       if (getWorkspaceGen) query.set('workspaceGen', String(getWorkspaceGen()));
       const response = await apiFetch('/api/file/raw?' + query, { signal });
-      if (!response.ok) throw await createHttpError(response, '读取图片失败');
+      if (!response.ok) throw await createHttpError(response, t('image.readFailed'));
       sourceVersion = response.headers.get('X-File-Version') || file.version || '';
       sourceMtime = Number(response.headers.get('X-File-Mtime')) || file.mtimeMs;
       const raw = await response.blob();
@@ -395,7 +372,7 @@
     shell = element('div', 'ws-img-editor-shell');
     const viewport = element('div', 'ws-img-viewport');
     viewport.tabIndex = 0;
-    viewport.setAttribute('aria-label', '图片画布');
+    viewport.setAttribute('aria-label', t('image.canvas'));
     const frame = element('div', 'ws-img-canvas-frame');
     const base = element('canvas', 'ws-img-base-canvas');
     const anno = element('canvas', 'ws-img-anno-canvas');
@@ -416,7 +393,7 @@
     const panels = element('div', 'ws-img-panels');
     const dock = element('div', 'ws-img-dock');
     dock.setAttribute('role', 'group');
-    dock.setAttribute('aria-label', '图片工具');
+    dock.setAttribute('aria-label', t('image.tools'));
     dockStack.append(panels, dock);
     shell.append(viewport, dockStack);
 
@@ -484,8 +461,8 @@
         const marker = element('button', 'ws-img-pin', '#' + pin.id);
         marker.type = 'button';
         marker.dataset.pinId = String(pin.id);
-        marker.title = pin.text || '评论 #' + pin.id;
-        marker.setAttribute('aria-label', '评论 #' + pin.id);
+        marker.title = pin.text || t('image.comment', { number: pin.id });
+        marker.setAttribute('aria-label', t('image.comment', { number: pin.id }));
         marker.style.left = (shown.x / base.width * 100) + '%';
         marker.style.top = (shown.y / base.height * 100) + '%';
         nodes.append(marker);
@@ -685,20 +662,20 @@
       panelName = '';
       const node = element('div', 'ws-img-inline-editor');
       node.setAttribute('role', 'group');
-      node.setAttribute('aria-label', pin ? '评论 #' + pin.id : '添加文字');
+      node.setAttribute('aria-label', pin ? t('image.comment', { number: pin.id }) : t('image.addText'));
       const input = element('textarea', 'ws-img-input');
       input.rows = 3;
-      input.placeholder = pin ? '写下这处修改意见…' : '输入标注文字…';
-      input.setAttribute('aria-label', pin ? '评论内容' : '标注文字');
+      input.placeholder = pin ? t('image.commentPlaceholder') : t('image.textPlaceholder');
+      input.setAttribute('aria-label', pin ? t('image.commentContent') : t('image.annotationText'));
       input.value = pin?.text || '';
       const actions = element('div', 'ws-img-row ws-img-editor-actions');
-      const save = button(pin ? '保存' : '确认', () => closeEditor(true), { className: 'ws-img-primary' });
-      const dismiss = button(pin ? '删除' : '取消', () => {
+      const save = button(pin ? t('viewer.save') : t('image.confirm'), () => closeEditor(true), { className: 'ws-img-primary' });
+      const dismiss = button(pin ? t('common.delete') : t('common.cancel'), () => {
         closeEditor(false);
         if (pin) commit({ pins: current().pins.filter((item) => item.id !== pin.id) });
       }, { className: pin ? 'ws-img-danger' : '' });
       actions.append(dismiss, save);
-      if (pin) node.append(element('div', 'ws-img-editor-label', '评论 #' + pin.id));
+      if (pin) node.append(element('div', 'ws-img-editor-label', t('image.comment', { number: pin.id })));
       node.append(input, actions);
       editor = { node, input, anchor, pin, color: strokeColor, width: strokeWidth, initialText: input.value };
       shell.append(node);
@@ -759,10 +736,10 @@
         const composite = renderCompositeCanvas({ includePins: action === 'send' });
         if (action === 'copy') {
           if (!navigator.clipboard?.write || !global.ClipboardItem) {
-            throw new Error('此环境无法写入图片剪贴板');
+            throw new Error(t('image.clipboardUnsupported'));
           }
           await navigator.clipboard.write([new global.ClipboardItem({ 'image/png': encodeCanvas(composite, 'image/png') })]);
-          if (live()) showToast?.('图片已复制到剪贴板');
+          if (live()) showToast?.(t('image.clipboardCopied'));
           return;
         }
 
@@ -790,10 +767,10 @@
         if (action === 'send') {
           await onSendToAgent(promptForImage(file.path, saved.path, snapshot.pixels, snapshot.pins));
         } else {
-          showToast?.('已另存为：' + saved.name);
+          showToast?.(t('image.savedCopy', { name: saved.name }));
         }
       } catch (error) {
-        if (live()) showToast?.('图片操作失败：' + (error?.message || error), 2800);
+        if (live()) showToast?.(t('image.actionFailed', { error: error?.message || error }), 2800);
       } finally {
         exporting = false;
         if (live()) refreshControls();
@@ -1017,23 +994,23 @@
 
     leftToolbar = element('div', 'ws-toolbar-group ws-img-view-controls');
     rightToolbar = element('div', 'ws-toolbar-group ws-img-status');
-    const fitButton = button('适应窗口', () => changeZoom('fit', 1));
-    const actualSizeButton = button('100% 原图', () => changeZoom('100', 1));
+    const fitButton = button(t('image.fit'), () => changeZoom('fit', 1));
+    const actualSizeButton = button(t('image.actualSize'), () => changeZoom('100', 1));
     const zoomControls = element('div', 'ws-img-zoom');
-    const zoomOut = button('−', () => changeZoom('custom', displayScale / 1.2), { title: '缩小' });
-    const zoomIn = button('+', () => changeZoom('custom', displayScale * 1.2), { title: '放大' });
-    zoomOut.setAttribute('aria-label', '缩小');
-    zoomIn.setAttribute('aria-label', '放大');
+    const zoomOut = button('−', () => changeZoom('custom', displayScale / 1.2), { title: t('viewer.zoomOut') });
+    const zoomIn = button('+', () => changeZoom('custom', displayScale * 1.2), { title: t('viewer.zoomIn') });
+    zoomOut.setAttribute('aria-label', t('viewer.zoomOut'));
+    zoomIn.setAttribute('aria-label', t('viewer.zoomIn'));
     const zoomReadout = element('span', 'ws-img-zoom-readout');
     zoomControls.append(zoomOut, zoomReadout, zoomIn);
-    const checkerButton = button('透明棋盘格', () => {
+    const checkerButton = button(t('image.checkerboard'), () => {
       checker = !checker;
       layout();
     });
     const dimensions = element('span', 'ws-img-dimensions');
-    const dirtyBadge = element('span', 'ws-img-dirty', '未保存修改');
+    const dirtyBadge = element('span', 'ws-img-dirty', t('image.unsaved'));
     dirtyBadge.setAttribute('role', 'status');
-    const hint = element('span', 'ws-img-shortcuts', 'Ctrl+滚轮缩放 · 空格拖拽 · Ctrl+Z 撤销');
+    const hint = element('span', 'ws-img-shortcuts', t('image.shortcuts'));
     leftToolbar.append(fitButton, actualSizeButton, zoomControls, checkerButton, dimensions);
     rightToolbar.append(dirtyBadge, hint);
 
@@ -1073,44 +1050,44 @@
       parent.append(row);
     }
 
-    const annotate = addPanel('annotate', '标注工具');
+    const annotate = addPanel('annotate', t('image.annotateTools'));
     addChoices(
-      annotate, [['画笔', 'pen'], ['矩形', 'rect'], ['椭圆', 'ellipse'], ['箭头', 'arrow'], ['文字', 'text'], ['马赛克', 'mosaic']],
+      annotate, [[t('image.pen'), 'pen'], [t('image.rectangle'), 'rect'], [t('image.ellipse'), 'ellipse'], [t('image.arrow'), 'arrow'], [t('image.text'), 'text'], [t('image.mosaic'), 'mosaic']],
       () => annotationKind, (value) => { annotationKind = value; }
     );
     addChoices(
-      annotate, [['红', '#ff4d4f'], ['黄', '#faad14'], ['绿', '#52c41a'], ['蓝', '#1677ff'], ['白', '#ffffff'], ['黑', '#1f1f1f']],
-      () => strokeColor, (value) => { strokeColor = value; }, '颜色', true
+      annotate, [[t('image.red'), '#ff4d4f'], [t('image.yellow'), '#faad14'], [t('image.green'), '#52c41a'], [t('image.blue'), '#1677ff'], [t('image.white'), '#ffffff'], [t('image.black'), '#1f1f1f']],
+      () => strokeColor, (value) => { strokeColor = value; }, t('image.color'), true
     );
     addChoices(
-      annotate, [['细 2', 2], ['中 4', 4], ['粗 8', 8], ['特粗 14', 14]],
-      () => strokeWidth, (value) => { strokeWidth = value; }, '笔宽 px'
+      annotate, [[t('image.widthThin'), 2], [t('image.widthMedium'), 4], [t('image.widthThick'), 8], [t('image.widthExtraThick'), 14]],
+      () => strokeWidth, (value) => { strokeWidth = value; }, t('image.strokeWidth')
     );
 
-    const comment = addPanel('comment', '评论工具');
+    const comment = addPanel('comment', t('image.commentTools'));
     const commentRow = element('div', 'ws-img-row');
     const pinCount = element('span', 'ws-img-row-label');
-    const clearPins = button('清空评论', () => {
+    const clearPins = button(t('image.clearPins'), () => {
       closeEditor(false);
       commit({ pins: [] });
     }, { className: 'ws-img-danger' });
     commentRow.append(pinCount, clearPins);
     comment.append(commentRow);
 
-    const eraser = addPanel('eraser', '擦除工具');
+    const eraser = addPanel('eraser', t('image.eraseTools'));
     addChoices(
-      eraser, [['擦除标注', 'annotation'], ['像素擦除', 'pixel']],
+      eraser, [[t('image.eraseAnnotations'), 'annotation'], [t('image.erasePixels'), 'pixel']],
       () => eraserMode, (value) => { eraserMode = value; }
     );
     addChoices(
       eraser, [['10', 10], ['20', 20], ['36', 36]],
-      () => eraserSize, (value) => { eraserSize = value; }, '刷宽 px'
+      () => eraserSize, (value) => { eraserSize = value; }, t('image.brushWidth')
     );
 
-    const transform = addPanel('transform', '图片变换');
+    const transform = addPanel('transform', t('image.transform'));
     const transformPages = new Map();
     addChoices(
-      transform, [['裁剪', 'crop'], ['缩放', 'resize'], ['旋转/翻转', 'rotate']],
+      transform, [[t('image.crop'), 'crop'], [t('image.resize'), 'resize'], [t('image.rotateFlip'), 'rotate']],
       () => transformMode, (value) => {
         if (transformMode === value) return;
         crop = null;
@@ -1127,16 +1104,16 @@
 
     const cropPage = transformPages.get('crop');
     addChoices(
-      cropPage, [['自由', 0], ['1:1', 1], ['16:9', 16 / 9], ['4:3', 4 / 3]],
+      cropPage, [[t('image.freeRatio'), 0], ['1:1', 1], ['16:9', 16 / 9], ['4:3', 4 / 3]],
       () => cropRatio, (value) => {
         cropRatio = value;
         if (crop) resetCrop();
-      }, '比例'
+      }, t('image.ratio')
     );
     const cropActions = element('div', 'ws-img-row');
-    const startCropButton = button('开始/重置选区', resetCrop);
-    const applyCropButton = button('应用裁剪', applyCrop, { className: 'ws-img-primary' });
-    const cancelCropButton = button('取消', () => {
+    const startCropButton = button(t('image.resetCrop'), resetCrop);
+    const applyCropButton = button(t('image.applyCrop'), applyCrop, { className: 'ws-img-primary' });
+    const cancelCropButton = button(t('common.cancel'), () => {
       cancelGesture();
       crop = null;
       drawCrop();
@@ -1158,13 +1135,13 @@
 
     const resizePage = transformPages.get('resize');
     const resizeRow = element('div', 'ws-img-row');
-    const { field: widthField, input: widthInput } = resizeInput('宽');
-    const { field: heightField, input: heightInput } = resizeInput('高');
+    const { field: widthField, input: widthInput } = resizeInput(t('image.width'));
+    const { field: heightField, input: heightInput } = resizeInput(t('image.height'));
     const lockField = element('label', 'ws-img-lock');
     const lockRatio = element('input');
     lockRatio.type = 'checkbox';
     lockRatio.checked = true;
-    lockField.append(lockRatio, document.createTextNode('锁定比例'));
+    lockField.append(lockRatio, document.createTextNode(t('image.lockRatio')));
     resizeRow.append(widthField, element('span', 'ws-img-row-label', '×'), heightField, lockField);
     resizePage.append(resizeRow);
     const resizeActions = element('div', 'ws-img-row');
@@ -1173,7 +1150,7 @@
         fillResizeInputs(scale);
       }));
     }
-    resizeActions.append(button('应用缩放', () => {
+    resizeActions.append(button(t('image.applyResize'), () => {
       const w = widthInput.valueAsNumber;
       const h = heightInput.valueAsNumber;
       if (w === base.width && h === base.height) return;
@@ -1201,21 +1178,21 @@
 
     const rotateActions = element('div', 'ws-img-row');
     rotateActions.append(
-      button('左转 90°', () => transformImage(base.height, base.width, [0, -1, 1, 0, 0, base.width])),
-      button('右转 90°', () => transformImage(base.height, base.width, [0, 1, -1, 0, base.height, 0])),
-      button('水平翻转', () => transformImage(base.width, base.height, [-1, 0, 0, 1, base.width, 0])),
-      button('垂直翻转', () => transformImage(base.width, base.height, [1, 0, 0, -1, 0, base.height]))
+      button(t('image.rotateLeft'), () => transformImage(base.height, base.width, [0, -1, 1, 0, 0, base.width])),
+      button(t('image.rotateRight'), () => transformImage(base.height, base.width, [0, 1, -1, 0, base.height, 0])),
+      button(t('image.flipHorizontal'), () => transformImage(base.width, base.height, [-1, 0, 0, 1, base.width, 0])),
+      button(t('image.flipVertical'), () => transformImage(base.width, base.height, [1, 0, 0, -1, 0, base.height]))
     );
     transformPages.get('rotate').append(rotateActions);
 
-    const savePanel = addPanel('save', '保存图片');
+    const savePanel = addPanel('save', t('image.savePanel'));
     savePanel.classList.add('ws-img-save-panel');
-    const overwriteHint = 'SVG/GIF/BMP/ICO 请使用「另存为副本 (PNG)」或「发给 AI」';
-    const overwriteButton = button('覆盖原图', () => exportImage('overwrite'), {
+    const overwriteHint = t('image.overwriteHint');
+    const overwriteButton = button(t('image.overwrite'), () => exportImage('overwrite'), {
       title: canOverwriteOriginal ? '' : overwriteHint,
     });
-    const saveCopyButton = button('另存为副本 (PNG)', () => exportImage('save-as'));
-    const copyButton = button('复制图片到剪贴板', () => exportImage('copy'));
+    const saveCopyButton = button(t('image.saveCopy'), () => exportImage('save-as'));
+    const copyButton = button(t('image.copy'), () => exportImage('copy'));
     savePanel.append(overwriteButton, saveCopyButton, copyButton);
     if (!canOverwriteOriginal) {
       savePanel.append(element('span', 'ws-img-row-label', overwriteHint));
@@ -1241,16 +1218,16 @@
 
     const toolGroup = element('div', 'ws-img-dock-group');
     toolGroup.append(
-      dockToggle('标注', 'annotate', 'ui-edit'),
-      dockToggle('添加评论', 'comment'),
-      dockToggle('擦除', 'eraser'),
-      dockToggle('裁剪/缩放', 'transform')
+      dockToggle(t('image.annotate'), 'annotate', 'ui-edit'),
+      dockToggle(t('image.addComment'), 'comment'),
+      dockToggle(t('image.erase'), 'eraser'),
+      dockToggle(t('image.cropResize'), 'transform')
     );
     const actionsGroup = element('div', 'ws-img-dock-group');
-    const undoButton = button('撤销', () => moveHistory(-1), { title: '撤销 (Ctrl+Z)' });
-    const redoButton = button('重做', () => moveHistory(1), { title: '重做 (Ctrl+Shift+Z)' });
-    const saveButton = dockToggle('保存 ▾', 'save', 'ui-save');
-    const sendButton = button('发给 AI', () => exportImage('send'), { icon: 'ui-send', className: 'ws-img-primary' });
+    const undoButton = button(t('image.undo'), () => moveHistory(-1), { title: t('image.undoTitle') });
+    const redoButton = button(t('image.redo'), () => moveHistory(1), { title: t('image.redoTitle') });
+    const saveButton = dockToggle(t('image.saveMenu'), 'save', 'ui-save');
+    const sendButton = button(t('image.send'), () => exportImage('send'), { icon: 'ui-send', className: 'ws-img-primary' });
     actionsGroup.append(undoButton, redoButton, saveButton, sendButton);
     const divider = element('span', 'ws-img-divider');
     divider.setAttribute('aria-hidden', 'true');
@@ -1275,7 +1252,7 @@
       for (const [name, page] of transformPages) page.hidden = name !== transformMode;
       optionRefreshers.forEach((refresh) => refresh());
       const count = current().pins.length;
-      pinCount.textContent = count + ' 条评论';
+      pinCount.textContent = t('image.commentCount', { count });
       clearPins.disabled = !count;
       applyCropButton.disabled = !crop?.w || !crop.h;
       cancelCropButton.disabled = !crop;
@@ -1285,6 +1262,7 @@
     }
 
     function onKeyDown(event) {
+      if (document.querySelector('dialog[open]')) return;
       if (!live() || event.defaultPrevented || event.isComposing) return;
       if (event.key === 'Escape') {
         if (gesture) {
@@ -1367,7 +1345,7 @@
     stageEl.replaceChildren(shell);
     toolbarEl.replaceChildren(leftToolbar, rightToolbar);
     toolbarEl.classList.remove('is-hidden');
-    onStatusBadge?.('图片编辑');
+    onStatusBadge?.(t('image.editBadge'));
     dragRegion.hidden = true;
     redraw();
     fitViewport();

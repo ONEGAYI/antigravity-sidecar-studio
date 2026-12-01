@@ -5,6 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self' 'unsafe-inline'; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none';">
   <title>Sidecar Studio</title>
+  <script>
+    (function () {
+      var pref = 'auto';
+      try {
+        var stored = window.localStorage.getItem('ws-studio-language');
+        if (stored === 'zh-CN' || stored === 'en') pref = stored;
+      } catch (_) {}
+      var systemLocale = navigator.language || (Array.isArray(navigator.languages) && navigator.languages[0]) || '';
+      document.documentElement.lang = pref === 'auto'
+        ? (systemLocale.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en')
+        : pref;
+      document.documentElement.dataset.langPref = pref;
+    })();
+  </script>
   <script src="/preload.js"></script>
   <script>
     (function () {
@@ -14,17 +28,19 @@
           var box = document.getElementById('wsStartupError');
           var txt = document.getElementById('wsStartupErrorText');
           if (!box || !txt) return;
-          txt.textContent = 'Sidecar Studio 脚本错误: ' + msg;
+          var prefix = document.documentElement.lang === 'zh-CN'
+            ? 'Sidecar Studio 脚本错误: ' : 'Sidecar Studio script error: ';
+          txt.textContent = prefix + msg;
           box.classList.remove('is-hidden');
         } catch (_) {}
       }
       window.addEventListener('error', function (e) {
-        var msg = e && (e.message || (e.error && e.error.message)) || 'Unknown error';
+        var msg = e && (e.message || (e.error && e.error.message)) || (document.documentElement.lang === 'zh-CN' ? '未知错误' : 'Unknown error');
         if (/ResizeObserver loop/i.test(String(msg))) return;
         showStartupError(msg);
       });
       window.addEventListener('unhandledrejection', function (e) {
-        showStartupError(e && e.reason ? (e.reason.message || String(e.reason)) : 'Promise rejected');
+        showStartupError(e && e.reason ? (e.reason.message || String(e.reason)) : (document.documentElement.lang === 'zh-CN' ? '异步操作失败' : 'Promise rejected'));
       });
     })();
   </script>
@@ -69,7 +85,7 @@
   <div id="ws-app">
     <div id="wsStartupError" class="is-hidden" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;background:#7f1d1d;color:#fecaca;font-size:11.5px;border-bottom:1px solid #ef4444;flex-shrink:0;">
       <span id="wsStartupErrorText" style="min-width:0;overflow:hidden;text-overflow:ellipsis;"></span>
-      <button type="button" onclick="this.parentElement.classList.add('is-hidden')" style="border:none;background:transparent;color:#fecaca;cursor:pointer;font-size:14px;line-height:1;padding:0 4px;" aria-label="关闭错误提示">&times;</button>
+      <button type="button" onclick="this.parentElement.classList.add('is-hidden')" style="border:none;background:transparent;color:#fecaca;cursor:pointer;font-size:14px;line-height:1;padding:0 4px;" aria-label="关闭错误提示" data-i18n-aria-label="startup.close">&times;</button>
     </div>
 
     <div id="wsVendorBanner" class="ws-vendor-banner is-hidden" role="alert">
@@ -78,47 +94,47 @@
         <span id="wsVendorBannerText" class="ws-vendor-banner-text"></span>
       </div>
       <div class="ws-vendor-banner-actions">
-        <button id="wsVendorCopyCmdBtn" class="ws-btn-ghost ws-btn-xs" type="button">复制修复命令</button>
-        <button id="wsVendorReloadBtn" class="ws-btn-primary ws-btn-xs" type="button">重载面板</button>
-        <button id="wsVendorDismissBtn" class="ws-icon-btn ws-btn-sm" type="button" aria-label="收起提示">&times;</button>
+        <button id="wsVendorCopyCmdBtn" class="ws-btn-ghost ws-btn-xs" type="button" data-i18n="vendor.copyRepair">复制修复命令</button>
+        <button id="wsVendorReloadBtn" class="ws-btn-primary ws-btn-xs" type="button" data-i18n="vendor.reload">重载面板</button>
+        <button id="wsVendorDismissBtn" class="ws-icon-btn ws-btn-sm" type="button" aria-label="收起提示" data-i18n-aria-label="vendor.dismiss">&times;</button>
       </div>
     </div>
 
     <!-- Top Workbench Navigation Bar -->
     <header class="ws-topbar">
       <div class="ws-topbar-left">
-        <button id="toggleTreeBtn" class="ws-icon-btn" type="button" title="展开/收起文件树 (Ctrl+\\)" aria-label="切换文件树">
+        <button id="toggleTreeBtn" class="ws-icon-btn" type="button" title="展开/收起文件树 (Ctrl+\\)" data-i18n-title="tree.toggleTitle" aria-label="切换文件树" data-i18n-aria-label="tree.toggle">
           <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
             <rect x="2" y="2.5" width="12" height="11" rx="1.8"/>
             <line x1="6" y1="2.5" x2="6" y2="13.5"/>
           </svg>
         </button>
-        <nav class="ws-mode-tabs" role="tablist" aria-label="工作台视图">
+        <nav class="ws-mode-tabs" role="tablist" aria-label="工作台视图" data-i18n-aria-label="nav.views">
           <button id="tabWorkbench" class="ws-mode-tab is-active" type="button" role="tab" aria-selected="true" data-mode="workbench">
-            <span class="ws-tab-icon" data-ws-icon="nav-workbench" data-size="15"></span><span>工作台</span>
+            <span class="ws-tab-icon" data-ws-icon="nav-workbench" data-size="15"></span><span data-i18n="nav.workbench">工作台</span>
           </button>
           <button id="tabTrajectory" class="ws-mode-tab" type="button" role="tab" aria-selected="false" data-mode="trajectory">
-            <span class="ws-tab-icon" data-ws-icon="nav-trajectory" data-size="15"></span><span>对话轨迹</span>
+            <span class="ws-tab-icon" data-ws-icon="nav-trajectory" data-size="15"></span><span data-i18n="nav.trajectory">对话轨迹</span>
             <span id="trajStepBadge" class="ws-badge is-hidden">0</span>
           </button>
         </nav>
       </div>
 
       <div class="ws-topbar-right">
-        <button id="stagedCommentsBtn" class="ws-chip-btn ws-staged-btn is-hidden" type="button" title="查看已暂存的文档批注并一键合并发给 AI" aria-label="待发批注" aria-controls="stagedCommentsPopover" aria-expanded="false">
+        <button id="stagedCommentsBtn" class="ws-chip-btn ws-staged-btn is-hidden" type="button" title="查看已暂存的文档批注并一键合并发给 AI" data-i18n-title="staged.openTitle" aria-label="待发批注" data-i18n-aria-label="staged.label" aria-controls="stagedCommentsPopover" aria-expanded="false">
           <span class="ws-chip-icon" data-ws-icon="ui-note" data-size="12"></span>
-          <span class="ws-staged-label">待发批注</span>
+          <span class="ws-staged-label" data-i18n="staged.label">待发批注</span>
           <span id="stagedCommentsCount" class="ws-badge">0</span>
         </button>
-        <select id="rootSelector" class="ws-select is-hidden" title="切换工作区根目录" aria-label="切换工作区根目录"></select>
-        <button id="appearanceBtn" class="ws-icon-btn ws-appearance-btn" type="button" title="切换工作台外观风格" aria-label="外观风格" aria-controls="appearancePopover" aria-haspopup="dialog" aria-expanded="false">
+        <select id="rootSelector" class="ws-select is-hidden" title="切换工作区根目录" data-i18n-title="tree.switchRoot" aria-label="切换工作区根目录" data-i18n-aria-label="tree.switchRoot"></select>
+        <button id="appearanceBtn" class="ws-icon-btn ws-appearance-btn" type="button" title="外观与语言" data-i18n-title="appearance.title" aria-label="外观与语言" data-i18n-aria-label="appearance.title" aria-controls="appearancePopover" aria-haspopup="dialog" aria-expanded="false">
           <span class="ws-chip-icon" data-ws-icon="ui-appearance" data-size="14"></span>
         </button>
-        <button id="updateCenterBtn" class="ws-icon-btn ws-update-btn" type="button" title="检查 Sidecar Studio 更新与问题反馈" aria-label="检查更新与问题反馈" aria-haspopup="dialog" aria-expanded="false">
+        <button id="updateCenterBtn" class="ws-icon-btn ws-update-btn" type="button" title="检查 Sidecar Studio 更新与问题反馈" data-i18n-title="update.openTitle" aria-label="检查更新与问题反馈" data-i18n-aria-label="update.open" aria-haspopup="dialog" aria-expanded="false">
           <span class="ws-chip-icon" data-ws-icon="ui-update" data-size="14"></span>
           <span id="updateDot" class="ws-update-dot is-hidden" aria-hidden="true"></span>
         </button>
-        <button id="globalRefreshBtn" class="ws-icon-btn" type="button" title="手动刷新当前视图" aria-label="手动刷新">
+        <button id="globalRefreshBtn" class="ws-icon-btn" type="button" title="手动刷新当前视图" data-i18n-title="nav.refreshTitle" aria-label="手动刷新" data-i18n-aria-label="nav.refresh">
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
             <path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6"/>
             <path d="M13.5 2.5v2.7h-2.7"/>
@@ -128,19 +144,19 @@
     </header>
 
     <!-- Open Documents Tab Strip -->
-    <section id="producedStrip" class="ws-produced-strip" aria-label="打开的文档标签栏">
-      <div id="producedList" class="ws-produced-list" role="tablist" aria-label="打开的文档">
-        <span class="ws-produced-empty">暂无打开的文档</span>
+    <section id="producedStrip" class="ws-produced-strip" aria-label="打开的文档标签栏" data-i18n-aria-label="tabs.strip">
+      <div id="producedList" class="ws-produced-list" role="tablist" aria-label="打开的文档" data-i18n-aria-label="tabs.openDocs">
+        <span class="ws-produced-empty" data-i18n="tabs.empty">暂无打开的文档</span>
       </div>
       <div class="ws-produced-actions">
-        <button id="openTabsPickerBtn" class="ws-chip-btn is-hidden" type="button" title="搜索与快速切换已打开的标签页" aria-label="搜索已打开的标签页" aria-expanded="false">
+        <button id="openTabsPickerBtn" class="ws-chip-btn is-hidden" type="button" title="搜索与快速切换已打开的标签页" data-i18n-title="tabs.findTitle" aria-label="搜索已打开的标签页" data-i18n-aria-label="tabs.find" aria-expanded="false">
           <span class="ws-chip-icon" data-ws-icon="ui-list" data-size="11"></span><span id="openTabsCountText">0</span>
         </button>
         <span id="closeAllTabsWrap" class="ws-hold-wrap is-hidden">
-          <button id="closeAllTabsBtn" class="ws-chip-btn ws-chip-danger ws-hold-btn is-hidden" type="button" title="长按关闭所有已打开的标签页" aria-label="长按关闭所有已打开的标签页" aria-describedby="closeAllHoldHint" disabled>
+          <button id="closeAllTabsBtn" class="ws-chip-btn ws-chip-danger ws-hold-btn is-hidden" type="button" title="长按关闭所有已打开的标签页" data-i18n-title="tabs.holdClose" aria-label="长按关闭所有已打开的标签页" data-i18n-aria-label="tabs.holdClose" aria-describedby="closeAllHoldHint" disabled>
             <span class="ws-hold-fill" aria-hidden="true"></span>
             <span class="ws-hold-label">
-              <span class="ws-chip-icon" data-ws-icon="ui-close" data-size="11"></span><span>关闭全部</span>
+              <span class="ws-chip-icon" data-ws-icon="ui-close" data-size="11"></span><span data-i18n="tabs.closeAll">关闭全部</span>
             </span>
             <svg class="ws-hold-check" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M5 12.5l4.5 4.5L19 7.5"/>
@@ -148,13 +164,13 @@
           </button>
           <span id="closeAllHoldHint" class="ws-hold-hint" role="status" aria-live="polite"></span>
         </span>
-        <button id="producedFilterBtn" class="ws-chip-btn" type="button" title="切换显示仅文档或全部修改文件">仅看文档</button>
+        <button id="producedFilterBtn" class="ws-chip-btn" type="button" title="切换显示仅文档或全部修改文件" data-i18n-title="tabs.filterTitle" data-i18n="tabs.docsOnly">仅看文档</button>
       </div>
       <!-- 已打开标签页速查与过滤面板 -->
-      <div id="openTabsPopover" class="ws-tabs-popover is-hidden" role="dialog" aria-label="已打开标签页速查">
+      <div id="openTabsPopover" class="ws-tabs-popover is-hidden" role="dialog" aria-label="已打开标签页速查" data-i18n-aria-label="tabs.findDialog">
         <div class="ws-tabs-popover-search">
           <span class="ws-search-icon" data-ws-icon="ui-search" data-size="12"></span>
-          <input id="openTabsFilterInput" type="search" placeholder="输入文件名筛选已打开标签..." autocomplete="off" spellcheck="false">
+          <input id="openTabsFilterInput" type="search" placeholder="输入文件名筛选已打开标签..." data-i18n-placeholder="tabs.search" autocomplete="off" spellcheck="false">
         </div>
         <div id="openTabsPopoverList" class="ws-tabs-popover-list" role="listbox"></div>
       </div>
@@ -165,20 +181,20 @@
       <div id="drawerBackdrop" class="ws-drawer-backdrop"></div>
 
       <!-- Left File Tree Sidebar / Drawer -->
-      <aside id="treePane" class="ws-tree-pane" aria-label="项目文件树">
+      <aside id="treePane" class="ws-tree-pane" aria-label="项目文件树" data-i18n-aria-label="tree.label">
         <div class="ws-tree-toolbar">
           <div class="ws-search-wrap">
             <span class="ws-search-icon" data-ws-icon="ui-search" data-size="13"></span>
-            <input id="treeSearchInput" type="search" placeholder="搜索文件名或路径..." autocomplete="off" spellcheck="false">
-            <button id="treeSearchClearBtn" class="ws-clear-x is-hidden" type="button" title="清空搜索">&times;</button>
+            <input id="treeSearchInput" type="search" placeholder="搜索文件名或路径..." data-i18n-placeholder="tree.search" autocomplete="off" spellcheck="false">
+            <button id="treeSearchClearBtn" class="ws-clear-x is-hidden" type="button" title="清空搜索" data-i18n-title="tree.clearSearch">&times;</button>
           </div>
-          <button id="toggleIgnoredBtn" class="ws-icon-btn ws-btn-sm" type="button" title="显示/隐藏忽略目录 (.git, node_modules 等)">
+          <button id="toggleIgnoredBtn" class="ws-icon-btn ws-btn-sm" type="button" title="显示/隐藏忽略目录 (.git, node_modules 等)" data-i18n-title="tree.toggleIgnored">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
               <path d="M1.5 8s2.3-4.2 6.5-4.2S14.5 8 14.5 8s-2.3 4.2-6.5 4.2S1.5 8 1.5 8z"/>
               <circle cx="8" cy="8" r="1.8"/>
             </svg>
           </button>
-          <button id="refreshTreeBtn" class="ws-icon-btn ws-btn-sm" type="button" title="刷新目录树">
+          <button id="refreshTreeBtn" class="ws-icon-btn ws-btn-sm" type="button" title="刷新目录树" data-i18n-title="tree.refresh">
             <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
               <path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6"/>
               <path d="M13.5 2.5v2.7h-2.7"/>
@@ -186,16 +202,16 @@
           </button>
         </div>
 
-        <div id="treeRootMeta" class="ws-tree-meta">正在等待工作区同步...</div>
+        <div id="treeRootMeta" class="ws-tree-meta" data-i18n="tree.waiting">正在等待工作区同步...</div>
 
         <div id="treeContainer" class="ws-tree-list" role="tree"></div>
       </aside>
 
       <!-- Draggable Resizer (Wide Mode) -->
-      <div id="paneSplitter" class="ws-splitter" role="separator" aria-orientation="vertical" title="拖动调整文件树宽度"></div>
+      <div id="paneSplitter" class="ws-splitter" role="separator" aria-orientation="vertical" title="拖动调整文件树宽度" data-i18n-title="tree.resize"></div>
 
       <!-- Right Preview Pane -->
-      <section id="previewPane" class="ws-preview-pane" aria-label="文档预览区">
+      <section id="previewPane" class="ws-preview-pane" aria-label="文档预览区" data-i18n-aria-label="preview.label">
         <div id="previewHeader" class="ws-preview-header is-hidden">
           <div class="ws-preview-fileinfo">
             <span id="previewFileIcon" class="ws-file-badge" data-ws-icon="other" data-size="22"></span>
@@ -207,16 +223,16 @@
           <div class="ws-preview-actions">
             <span id="previewAccessBadge" class="ws-status-pill ws-access-pill is-hidden"></span>
             <span id="previewEngineBadge" class="ws-status-pill is-hidden"></span>
-            <span id="previewLiveDot" class="ws-live-pill" title="已开启文件变更自动无感刷新">● 实时</span>
-            <button id="previewRefreshBtn" class="ws-icon-btn ws-btn-sm" type="button" title="重新加载当前文档">
+            <span id="previewLiveDot" class="ws-live-pill" title="已开启文件变更自动无感刷新" data-i18n-title="preview.liveTitle" data-i18n="preview.live">● 实时</span>
+            <button id="previewRefreshBtn" class="ws-icon-btn ws-btn-sm" type="button" title="重新加载当前文档" data-i18n-title="preview.refresh">
               <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6"/>
                 <path d="M13.5 2.5v2.7h-2.7"/>
               </svg>
             </button>
-            <button id="previewLocateTreeBtn" class="ws-btn-ghost" type="button" title="在左侧文件树中展开目录并高亮定位当前文件">定位文件</button>
-            <button id="previewOpenLocalBtn" class="ws-btn-ghost" type="button" title="使用本机的默认应用打开">本地打开</button>
-            <button id="previewSendPathBtn" class="ws-btn-ghost" type="button" title="将此文件路径发送给当前对话">发路径</button>
+            <button id="previewLocateTreeBtn" class="ws-btn-ghost" type="button" title="在左侧文件树中展开目录并高亮定位当前文件" data-i18n-title="preview.locateTitle" data-i18n="preview.locate">定位文件</button>
+            <button id="previewOpenLocalBtn" class="ws-btn-ghost" type="button" title="使用本机的默认应用打开" data-i18n-title="preview.openLocalTitle" data-i18n="preview.openLocal">本地打开</button>
+            <button id="previewSendPathBtn" class="ws-btn-ghost" type="button" title="将此文件路径发送给当前对话" data-i18n-title="preview.sendPathTitle" data-i18n="preview.sendPath">发路径</button>
           </div>
         </div>
 
@@ -225,8 +241,8 @@
         <div id="previewStage" class="ws-preview-stage">
           <div id="previewEmptyState" class="ws-empty-welcome">
             <div class="ws-empty-hero" data-ws-icon="hero-workspace" data-size="52"></div>
-            <h3>Sidecar Studio 三合一工作台</h3>
-            <p>从左侧文件树或上方文档标签栏点击任意文件即可实时高保真预览：<br>Word (<code>.docx</code>) · Excel (<code>.xlsx/.xls/.csv</code>) · PPT (<code>.pptx</code>) · PDF · Markdown · 图片 · 视频 (<code>.mp4</code>) · 代码</p>
+            <h3 data-i18n="welcome.title">Sidecar Studio 三合一工作台</h3>
+            <p><span data-i18n="welcome.intro">从左侧文件树或上方文档标签栏点击任意文件即可实时高保真预览：</span><br>Word (<code>.docx</code>) · Excel (<code>.xlsx/.xls/.csv</code>) · PPT (<code>.pptx</code>)<span data-i18n="welcome.imageVideo"> · PDF · Markdown · 图片 · 视频 (</span><code>.mp4</code><span data-i18n="welcome.code">) · 代码</span></p>
             <div id="welcomeRecentDocs" class="ws-welcome-recents"></div>
           </div>
         </div>
@@ -234,134 +250,134 @@
     </main>
 
     <!-- Conversation Trajectory View -->
-    <section id="trajectoryPane" class="ws-trajectory-pane is-hidden" aria-label="对话轨迹查看器">
+    <section id="trajectoryPane" class="ws-trajectory-pane is-hidden" aria-label="对话轨迹查看器" data-i18n-aria-label="trajectory.label">
       <div class="ws-traj-toolbar">
         <div class="ws-traj-toprow">
           <div class="ws-traj-conv-wrap">
             <span class="ws-traj-dot"></span>
-            <span id="trajConvLabel" class="ws-traj-conv-label">正在定位会话轨迹...</span>
+            <span id="trajConvLabel" class="ws-traj-conv-label" data-i18n="trajectory.finding">正在定位会话轨迹...</span>
           </div>
           <div class="ws-traj-controls">
-            <label class="ws-toggle-label" title="新步骤出现时自动滚动到底部">
+            <label class="ws-toggle-label" title="新步骤出现时自动滚动到底部" data-i18n-title="trajectory.followTitle">
               <input id="trajFollowToggle" type="checkbox" checked>
-              <span>自动跟随</span>
+              <span data-i18n="trajectory.follow">自动跟随</span>
             </label>
-            <button id="trajRefreshBtn" class="ws-btn-ghost" type="button">刷新</button>
+            <button id="trajRefreshBtn" class="ws-btn-ghost" type="button" data-i18n="common.refresh">刷新</button>
           </div>
         </div>
 
         <div class="ws-traj-filters">
           <div class="ws-traj-chips" id="trajFilterChips">
-            <button class="ws-chip-btn is-active" type="button" data-filter="all">全部</button>
-            <button class="ws-chip-btn" type="button" data-filter="user">用户输入</button>
-            <button class="ws-chip-btn" type="button" data-filter="assistant">模型回复</button>
-            <button class="ws-chip-btn" type="button" data-filter="thinking">思考过程</button>
-            <button class="ws-chip-btn" type="button" data-filter="tools">工具调用</button>
-            <button class="ws-chip-btn" type="button" data-filter="error">错误</button>
+            <button class="ws-chip-btn is-active" type="button" data-filter="all" data-i18n="common.all">全部</button>
+            <button class="ws-chip-btn" type="button" data-filter="user" data-i18n="trajectory.user">用户输入</button>
+            <button class="ws-chip-btn" type="button" data-filter="assistant" data-i18n="trajectory.assistant">模型回复</button>
+            <button class="ws-chip-btn" type="button" data-filter="thinking" data-i18n="trajectory.thinking">思考过程</button>
+            <button class="ws-chip-btn" type="button" data-filter="tools" data-i18n="trajectory.tools">工具调用</button>
+            <button class="ws-chip-btn" type="button" data-filter="error" data-i18n="trajectory.error">错误</button>
           </div>
           <div class="ws-search-wrap ws-traj-search">
             <span class="ws-search-icon" data-ws-icon="ui-search" data-size="13"></span>
-            <input id="trajSearchInput" type="search" placeholder="筛选轨迹正文、思考或工具名..." autocomplete="off" spellcheck="false">
+            <input id="trajSearchInput" type="search" placeholder="筛选轨迹正文、思考或工具名..." data-i18n-placeholder="trajectory.search" autocomplete="off" spellcheck="false">
           </div>
         </div>
       </div>
 
       <div id="trajList" class="ws-traj-list">
-        <div class="ws-traj-empty">正在读取对话轨迹...</div>
+        <div class="ws-traj-empty" data-i18n="trajectory.loading">正在读取对话轨迹...</div>
       </div>
     </section>
 
     <!-- File Tree Context Menu -->
     <div id="treeContextMenu" class="ws-context-menu is-hidden" role="menu">
-      <button type="button" data-action="preview"><span data-ws-icon="ui-eye" data-size="14"></span><span>在预览区打开</span></button>
-      <button type="button" data-action="native"><span data-ws-icon="ui-external" data-size="14"></span><span>在 Antigravity 原生标签打开</span></button>
+      <button type="button" data-action="preview"><span data-ws-icon="ui-eye" data-size="14"></span><span data-i18n="menu.preview">在预览区打开</span></button>
+      <button type="button" data-action="native"><span data-ws-icon="ui-external" data-size="14"></span><span data-i18n="menu.native">在 Antigravity 原生标签打开</span></button>
       <hr>
-      <button type="button" data-action="copy-rel"><span data-ws-icon="ui-copy" data-size="14"></span><span>复制相对路径</span></button>
-      <button type="button" data-action="copy-abs"><span data-ws-icon="ui-copy" data-size="14"></span><span>复制绝对路径</span></button>
-      <button type="button" data-action="send-path"><span data-ws-icon="ui-quote" data-size="14"></span><span>发送文件路径给 AI</span></button>
+      <button type="button" data-action="copy-rel"><span data-ws-icon="ui-copy" data-size="14"></span><span data-i18n="menu.copyRelative">复制相对路径</span></button>
+      <button type="button" data-action="copy-abs"><span data-ws-icon="ui-copy" data-size="14"></span><span data-i18n="menu.copyAbsolute">复制绝对路径</span></button>
+      <button type="button" data-action="send-path"><span data-ws-icon="ui-quote" data-size="14"></span><span data-i18n="menu.sendPath">发送文件路径给 AI</span></button>
     </div>
 
     <!-- 标签栏右键快捷菜单 -->
     <div id="tabContextMenu" class="ws-context-menu is-hidden" role="menu">
-      <button type="button" data-tab-action="locate-tree"><span data-ws-icon="ui-search" data-size="14"></span><span>在文件树中定位</span></button>
+      <button type="button" data-tab-action="locate-tree"><span data-ws-icon="ui-search" data-size="14"></span><span data-i18n="menu.locate">在文件树中定位</span></button>
       <hr>
-      <button type="button" data-tab-action="close-self"><span data-ws-icon="ui-close" data-size="14"></span><span>关闭此标签</span></button>
-      <button type="button" data-tab-action="close-others"><span data-ws-icon="ui-close" data-size="14"></span><span>关闭其他标签</span></button>
-      <button type="button" data-tab-action="close-right"><span data-ws-icon="ui-close" data-size="14"></span><span>关闭右侧标签</span></button>
-      <button type="button" data-tab-action="close-all"><span data-ws-icon="ui-close" data-size="14"></span><span>关闭全部标签</span></button>
+      <button type="button" data-tab-action="close-self"><span data-ws-icon="ui-close" data-size="14"></span><span data-i18n="menu.closeTab">关闭此标签</span></button>
+      <button type="button" data-tab-action="close-others"><span data-ws-icon="ui-close" data-size="14"></span><span data-i18n="menu.closeOthers">关闭其他标签</span></button>
+      <button type="button" data-tab-action="close-right"><span data-ws-icon="ui-close" data-size="14"></span><span data-i18n="menu.closeRight">关闭右侧标签</span></button>
+      <button type="button" data-tab-action="close-all"><span data-ws-icon="ui-close" data-size="14"></span><span data-i18n="menu.closeAll">关闭全部标签</span></button>
     </div>
 
     <!-- Floating Selection Quote Button -->
     <div id="quoteFab" class="ws-quote-fab is-hidden">
-      <button id="quoteFabBtn" type="button"><span data-ws-icon="ui-quote" data-size="13"></span><span>引用发给 AI</span></button>
+      <button id="quoteFabBtn" type="button"><span data-ws-icon="ui-quote" data-size="13"></span><span data-i18n="quote.action">引用发给 AI</span></button>
     </div>
 
     <!-- Inline Quote Composer Modal -->
     <div id="quoteModal" class="ws-modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="quoteModalTitle">
       <div class="ws-modal">
         <div class="ws-modal-header">
-          <h4 id="quoteModalTitle"><span data-ws-icon="ui-quote" data-size="15"></span><span>引用文档内容给 AI</span></h4>
-          <button id="quoteModalClose" class="ws-icon-btn ws-btn-sm" type="button" aria-label="关闭">&times;</button>
+          <h4 id="quoteModalTitle"><span data-ws-icon="ui-quote" data-size="15"></span><span data-i18n="quote.title">引用文档内容给 AI</span></h4>
+          <button id="quoteModalClose" class="ws-icon-btn ws-btn-sm" type="button" aria-label="关闭" data-i18n-aria-label="common.close">&times;</button>
         </div>
         <div class="ws-modal-body">
           <div id="quoteSourceMeta" class="ws-quote-meta"></div>
           <pre id="quoteExcerptBox" class="ws-quote-excerpt"></pre>
-          <label class="ws-field-label" for="quoteCommentInput">附带修改意见或指令（可选）</label>
-          <textarea id="quoteCommentInput" rows="3" placeholder="例如：请把这一段改写得更精炼，或补充实证数据支持..."></textarea>
+          <label class="ws-field-label" for="quoteCommentInput" data-i18n="quote.commentLabel">附带修改意见或指令（可选）</label>
+          <textarea id="quoteCommentInput" rows="3" placeholder="例如：请把这一段改写得更精炼，或补充实证数据支持..." data-i18n-placeholder="quote.commentPlaceholder"></textarea>
         </div>
         <div class="ws-modal-footer">
-          <button id="quoteCommentBtn" class="ws-btn-secondary" type="button" title="暂存到右上角「待发批注」篮，可叠加多条后一键合并发给 AI"><span data-ws-icon="ui-note" data-size="13"></span><span>暂存为批注</span></button>
-          <button id="quoteSendBtn" class="ws-btn-primary" type="button"><span data-ws-icon="ui-send" data-size="13"></span><span>立即发给 AI</span></button>
+          <button id="quoteCommentBtn" class="ws-btn-secondary" type="button" title="暂存到右上角「待发批注」篮，可叠加多条后一键合并发给 AI" data-i18n-title="quote.stageTitle"><span data-ws-icon="ui-note" data-size="13"></span><span data-i18n="quote.stage">暂存为批注</span></button>
+          <button id="quoteSendBtn" class="ws-btn-primary" type="button"><span data-ws-icon="ui-send" data-size="13"></span><span data-i18n="quote.send">立即发给 AI</span></button>
         </div>
       </div>
     </div>
 
-    <div id="stagedCommentsPopover" class="ws-staged-popover is-hidden" role="dialog" aria-label="待发批注篮">
+    <div id="stagedCommentsPopover" class="ws-staged-popover is-hidden" role="dialog" aria-label="待发批注篮" data-i18n-aria-label="staged.dialog">
       <div class="ws-staged-header">
         <div class="ws-staged-title">
           <span data-ws-icon="ui-note" data-size="14"></span>
-          <span>待发批注</span>
+          <span data-i18n="staged.label">待发批注</span>
           <span id="stagedCommentsTitleCount" class="ws-badge">0</span>
         </div>
         <div class="ws-staged-header-actions">
-          <button id="stagedCommentsClearBtn" class="ws-btn-ghost ws-btn-xs" type="button">清空</button>
-          <button id="stagedCommentsCloseBtn" class="ws-icon-btn ws-btn-sm" type="button" aria-label="关闭">&times;</button>
+          <button id="stagedCommentsClearBtn" class="ws-btn-ghost ws-btn-xs" type="button" data-i18n="common.clear">清空</button>
+          <button id="stagedCommentsCloseBtn" class="ws-icon-btn ws-btn-sm" type="button" aria-label="关闭" data-i18n-aria-label="common.close">&times;</button>
         </div>
       </div>
       <div id="stagedCommentsList" class="ws-staged-list"></div>
       <div class="ws-staged-footer">
-        <input id="stagedCommentsNote" class="ws-staged-note-input" type="text" aria-label="补充整体要求（可选）" placeholder="补充整体要求（可选），如：请按以上批注逐条修改..." autocomplete="off">
+        <input id="stagedCommentsNote" class="ws-staged-note-input" type="text" aria-label="补充整体要求（可选）" data-i18n-aria-label="staged.noteLabel" placeholder="补充整体要求（可选），如：请按以上批注逐条修改..." data-i18n-placeholder="staged.notePlaceholder" autocomplete="off">
         <div class="ws-staged-footer-actions">
-          <button id="stagedCommentsCopyBtn" class="ws-btn-secondary" type="button"><span data-ws-icon="ui-copy" data-size="13"></span><span>复制全部</span></button>
-          <button id="stagedCommentsSendBtn" class="ws-btn-primary" type="button"><span data-ws-icon="ui-send" data-size="13"></span><span id="stagedCommentsSendText">合并发给 AI</span></button>
+          <button id="stagedCommentsCopyBtn" class="ws-btn-secondary" type="button"><span data-ws-icon="ui-copy" data-size="13"></span><span data-i18n="staged.copyAll">复制全部</span></button>
+          <button id="stagedCommentsSendBtn" class="ws-btn-primary" type="button"><span data-ws-icon="ui-send" data-size="13"></span><span id="stagedCommentsSendText" data-i18n="staged.sendAll">合并发给 AI</span></button>
         </div>
       </div>
     </div>
 
     <div id="appearancePopover" class="ws-appearance-popover is-hidden" role="dialog" aria-labelledby="appearancePopoverTitle" aria-modal="false">
       <div class="ws-appearance-header">
-        <h2 id="appearancePopoverTitle" class="ws-appearance-title">外观风格</h2>
-        <button id="appearanceCloseBtn" class="ws-icon-btn" type="button" aria-label="关闭外观风格设置">
+        <h2 id="appearancePopoverTitle" class="ws-appearance-title" data-i18n="appearance.title">外观与语言</h2>
+        <button id="appearanceCloseBtn" class="ws-icon-btn" type="button" aria-label="关闭外观和语言设置" data-i18n-aria-label="appearance.close">
           <span data-ws-icon="ui-close" data-size="14"></span>
         </button>
       </div>
       <div class="ws-appearance-body">
         <section class="ws-appearance-section" aria-labelledby="appearanceSkinLabel">
-          <h3 id="appearanceSkinLabel" class="ws-appearance-section-label">主题风格</h3>
+          <h3 id="appearanceSkinLabel" class="ws-appearance-section-label" data-i18n="appearance.skin">主题风格</h3>
           <div class="ws-appearance-list">
             <button class="ws-appearance-option" type="button" data-appearance-skin="default" data-appearance-variant="auto" aria-pressed="false">
               <span class="ws-appearance-swatch is-default" aria-hidden="true"></span>
               <span class="ws-appearance-option-meta">
-                <span class="ws-appearance-option-name">原生默认</span>
-                <span class="ws-appearance-option-desc">跟随 Antigravity 宿主原色</span>
+                <span class="ws-appearance-option-name" data-i18n="appearance.default">原生默认</span>
+                <span class="ws-appearance-option-desc" data-i18n="appearance.defaultDesc">跟随 Antigravity 宿主原色</span>
               </span>
               <span class="ws-appearance-check" data-ws-icon="ui-check" data-size="14" aria-hidden="true"></span>
             </button>
             <button class="ws-appearance-option" type="button" data-appearance-skin="prism" data-appearance-variant="auto" aria-pressed="false">
               <span class="ws-appearance-swatch is-prism-auto" aria-hidden="true"></span>
               <span class="ws-appearance-option-meta">
-                <span class="ws-appearance-option-name">光学棱镜 · 自动</span>
-                <span class="ws-appearance-option-desc">随宿主明暗切换深曜黑 / 日光晶白</span>
+                <span class="ws-appearance-option-name" data-i18n="appearance.prismAuto">光学棱镜 · 自动</span>
+                <span class="ws-appearance-option-desc" data-i18n="appearance.prismAutoDesc">随宿主明暗切换深曜黑 / 日光晶白</span>
               </span>
               <span class="ws-appearance-check" data-ws-icon="ui-check" data-size="14" aria-hidden="true"></span>
             </button>
@@ -369,37 +385,37 @@
         </section>
         <div class="ws-appearance-divider" role="separator"></div>
         <section class="ws-appearance-section" aria-labelledby="appearancePaletteLabel">
-          <h3 id="appearancePaletteLabel" class="ws-appearance-section-label">光学棱镜色板</h3>
+          <h3 id="appearancePaletteLabel" class="ws-appearance-section-label" data-i18n="appearance.palette">光学棱镜色板</h3>
           <div class="ws-appearance-grid">
             <button class="ws-appearance-palette" type="button" data-appearance-skin="prism" data-appearance-variant="obsidian-dark" aria-pressed="false">
               <span class="ws-appearance-swatch is-obsidian-dark" aria-hidden="true"></span>
               <span class="ws-appearance-palette-meta">
-                <span class="ws-appearance-option-name">深曜黑</span>
-                <span class="ws-appearance-option-desc">Obsidian Dark</span>
+                <span class="ws-appearance-option-name" data-i18n="appearance.obsidian">深曜黑</span>
+                <span class="ws-appearance-option-desc" data-i18n="appearance.obsidianDesc">Obsidian Dark</span>
               </span>
               <span class="ws-appearance-check" data-ws-icon="ui-check" data-size="14" aria-hidden="true"></span>
             </button>
             <button class="ws-appearance-palette" type="button" data-appearance-skin="prism" data-appearance-variant="warm-charcoal" aria-pressed="false">
               <span class="ws-appearance-swatch is-warm-charcoal" aria-hidden="true"></span>
               <span class="ws-appearance-palette-meta">
-                <span class="ws-appearance-option-name">暖炭灰</span>
-                <span class="ws-appearance-option-desc">Warm Charcoal</span>
+                <span class="ws-appearance-option-name" data-i18n="appearance.charcoal">暖炭灰</span>
+                <span class="ws-appearance-option-desc" data-i18n="appearance.charcoalDesc">Warm Charcoal</span>
               </span>
               <span class="ws-appearance-check" data-ws-icon="ui-check" data-size="14" aria-hidden="true"></span>
             </button>
             <button class="ws-appearance-palette" type="button" data-appearance-skin="prism" data-appearance-variant="daylight-crystal" aria-pressed="false">
               <span class="ws-appearance-swatch is-daylight-crystal" aria-hidden="true"></span>
               <span class="ws-appearance-palette-meta">
-                <span class="ws-appearance-option-name">日光晶白</span>
-                <span class="ws-appearance-option-desc">Daylight Crystal</span>
+                <span class="ws-appearance-option-name" data-i18n="appearance.daylight">日光晶白</span>
+                <span class="ws-appearance-option-desc" data-i18n="appearance.daylightDesc">Daylight Crystal</span>
               </span>
               <span class="ws-appearance-check" data-ws-icon="ui-check" data-size="14" aria-hidden="true"></span>
             </button>
             <button class="ws-appearance-palette" type="button" data-appearance-skin="prism" data-appearance-variant="warm-alabaster" aria-pressed="false">
               <span class="ws-appearance-swatch is-warm-alabaster" aria-hidden="true"></span>
               <span class="ws-appearance-palette-meta">
-                <span class="ws-appearance-option-name">暖雪花石</span>
-                <span class="ws-appearance-option-desc">Warm Alabaster</span>
+                <span class="ws-appearance-option-name" data-i18n="appearance.alabaster">暖雪花石</span>
+                <span class="ws-appearance-option-desc" data-i18n="appearance.alabasterDesc">Warm Alabaster</span>
               </span>
               <span class="ws-appearance-check" data-ws-icon="ui-check" data-size="14" aria-hidden="true"></span>
             </button>
@@ -409,12 +425,43 @@
         <label class="ws-appearance-toggle-row" for="appearanceReducedMotionInput">
           <input id="appearanceReducedMotionInput" type="checkbox">
           <span class="ws-appearance-toggle-text">
-            <span class="ws-appearance-option-name">减弱弹簧动效</span>
-            <span class="ws-appearance-option-desc">关闭过渡弹跳，优先极致响应</span>
+            <span class="ws-appearance-option-name" data-i18n="appearance.reduceMotion">减弱弹簧动效</span>
+            <span class="ws-appearance-option-desc" data-i18n="appearance.reduceMotionDesc">关闭过渡弹跳，优先极致响应</span>
           </span>
         </label>
+        <div class="ws-appearance-divider" role="separator"></div>
+        <section class="ws-appearance-section" aria-labelledby="interfaceLanguageLabel">
+          <h3 id="interfaceLanguageLabel" class="ws-appearance-section-label" data-i18n="language.title">界面语言</h3>
+          <div class="ws-appearance-grid ws-appearance-language-grid">
+            <button class="ws-appearance-option ws-appearance-language-auto" type="button" data-language-pref="auto" aria-pressed="true">
+              <span class="ws-appearance-option-meta">
+                <span class="ws-appearance-option-name" data-i18n="language.auto">跟随系统 (Auto)</span>
+                <span id="appearanceAutoLanguage" class="ws-appearance-option-desc"></span>
+              </span>
+              <span class="ws-appearance-check" data-ws-icon="ui-check" data-size="14" aria-hidden="true"></span>
+            </button>
+            <button class="ws-appearance-option" type="button" data-language-pref="zh-CN" aria-pressed="false">
+              <span class="ws-appearance-option-name" lang="zh-CN">简体中文</span>
+              <span class="ws-appearance-check" data-ws-icon="ui-check" data-size="14" aria-hidden="true"></span>
+            </button>
+            <button class="ws-appearance-option" type="button" data-language-pref="en" aria-pressed="false">
+              <span class="ws-appearance-option-name" lang="en">English</span>
+              <span class="ws-appearance-check" data-ws-icon="ui-check" data-size="14" aria-hidden="true"></span>
+            </button>
+          </div>
+        </section>
       </div>
     </div>
+
+    <dialog id="previewConfirmDialog" class="ws-modal ws-preview-confirm" aria-labelledby="previewConfirmMessage">
+      <div class="ws-modal-body">
+        <p id="previewConfirmMessage"></p>
+      </div>
+      <div class="ws-modal-footer">
+        <button id="previewConfirmCancel" class="ws-btn-secondary" type="button" data-i18n="common.cancel" autofocus>取消</button>
+        <button id="previewConfirmAccept" class="ws-btn-primary" type="button"></button>
+      </div>
+    </dialog>
 
     <!-- Update Center Modal -->
     <div id="updateModal" class="ws-modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="updateModalTitle">
@@ -422,19 +469,19 @@
         <div class="ws-modal-header">
           <h4 id="updateModalTitle">
             <span data-ws-icon="ui-update" data-size="15"></span>
-            <span>Sidecar Studio 更新与反馈</span>
+            <span data-i18n="update.title">Sidecar Studio 更新与反馈</span>
             <span id="updateCurrentBadge" class="ws-update-ver-pill">v—</span>
           </h4>
-          <button id="updateModalClose" class="ws-icon-btn ws-btn-sm" type="button" aria-label="关闭">&times;</button>
+          <button id="updateModalClose" class="ws-icon-btn ws-btn-sm" type="button" aria-label="关闭" data-i18n-aria-label="common.close">&times;</button>
         </div>
 
         <div class="ws-modal-body ws-update-body">
           <div id="updateSummaryCard" class="ws-update-summary">
             <div class="ws-update-summary-top">
-              <div id="updateVersionRow" class="ws-update-version-row">正在获取版本状态...</div>
+              <div id="updateVersionRow" class="ws-update-version-row" data-i18n="update.loading">正在获取版本状态...</div>
               <div class="ws-update-badges">
-                <span id="updateInstallModeBadge" class="ws-update-mode-pill">离线包</span>
-                <span id="updateStatusPill" class="ws-update-status-pill">未检查</span>
+                <span id="updateInstallModeBadge" class="ws-update-mode-pill" data-i18n="update.offline">离线包</span>
+                <span id="updateStatusPill" class="ws-update-status-pill" data-i18n="update.unchecked">未检查</span>
               </div>
             </div>
             <div id="updateReleaseMeta" class="ws-update-meta is-hidden"></div>
@@ -444,43 +491,43 @@
 
           <div id="updateChangelogWrap" class="ws-update-changelog-wrap">
             <div class="ws-update-section-head">
-              <span>更新说明</span>
-              <a id="updateReleaseLink" class="ws-update-ext-link is-hidden" href="#" target="_blank" rel="noopener noreferrer">在 GitHub 查看</a>
+              <span data-i18n="update.notes">更新说明</span>
+              <a id="updateReleaseLink" class="ws-update-ext-link is-hidden" href="#" target="_blank" rel="noopener noreferrer" data-i18n="update.openGitHub">在 GitHub 查看</a>
             </div>
-            <div id="updateChangelogBody" class="ws-update-changelog">点击「检查更新」查看最新版本发布说明。</div>
+            <div id="updateChangelogBody" class="ws-update-changelog" data-i18n="update.checkHint">点击「检查更新」查看最新版本发布说明。</div>
           </div>
 
           <div id="updateProgressBox" class="ws-update-progress is-hidden">
             <div class="ws-update-progress-head">
-              <span id="updateProgressLabel">准备中...</span>
+              <span id="updateProgressLabel" data-i18n="update.preparing">准备中...</span>
               <span id="updateProgressDetail">0%</span>
             </div>
             <div class="ws-update-progress-track">
               <div id="updateProgressFill" class="ws-update-progress-fill" style="width:0%"></div>
             </div>
             <div class="ws-update-progress-actions is-hidden" id="updateReconnectRow">
-              <button id="updateReconnectBtn" class="ws-btn-ghost" type="button">重新连接 Sidecar Studio</button>
+              <button id="updateReconnectBtn" class="ws-btn-ghost" type="button" data-i18n="update.reconnect">重新连接 Sidecar Studio</button>
             </div>
           </div>
 
           <details id="updateAdvancedDetails" class="ws-update-advanced">
-            <summary>高级选项与手动更新</summary>
+            <summary data-i18n="update.advanced">高级选项与手动更新</summary>
             <div class="ws-update-advanced-body">
               <label class="ws-update-check-row">
                 <input id="updateAutoCheckInput" type="checkbox" checked>
-                <span>打开工作台时自动静默检查更新（每 6 小时）</span>
+                <span data-i18n="update.autoCheck">打开工作台时自动静默检查更新（每 6 小时）</span>
               </label>
 
               <div class="ws-update-mirror-row">
-                <input id="updateMirrorInput" type="url" placeholder="可选 HTTPS 镜像前缀，如 https://mirror.example.com/" autocomplete="off" spellcheck="false" aria-label="可选 HTTPS 下载镜像前缀">
-                <button id="updateMirrorSaveBtn" class="ws-btn-ghost" type="button">保存镜像</button>
+                <input id="updateMirrorInput" type="url" placeholder="可选 HTTPS 镜像前缀，如 https://mirror.example.com/" data-i18n-placeholder="update.mirrorPlaceholder" autocomplete="off" spellcheck="false" aria-label="可选 HTTPS 下载镜像前缀" data-i18n-aria-label="update.mirrorLabel">
+                <button id="updateMirrorSaveBtn" class="ws-btn-ghost" type="button" data-i18n="update.saveMirror">保存镜像</button>
               </div>
-              <div class="ws-update-mirror-hint">仅当 GitHub 下载受限时使用；启用镜像时必须通过官方 SHA-256 校验。</div>
+              <div class="ws-update-mirror-hint" data-i18n="update.mirrorHint">仅当 GitHub 下载受限时使用；启用镜像时必须通过官方 SHA-256 校验。</div>
 
               <div class="ws-update-manual-actions">
-                <button id="updateCopyCmdBtn" class="ws-btn-ghost" type="button"><span data-ws-icon="ui-copy" data-size="12"></span><span>复制更新命令</span></button>
-                <button id="updateCopyUrlBtn" class="ws-btn-ghost" type="button"><span data-ws-icon="ui-external" data-size="12"></span><span>复制 Release 链接</span></button>
-                <button id="updateAskAiBtn" class="ws-btn-ghost" type="button"><span data-ws-icon="ui-send" data-size="12"></span><span>让 AI 协助更新</span></button>
+                <button id="updateCopyCmdBtn" class="ws-btn-ghost" type="button"><span data-ws-icon="ui-copy" data-size="12"></span><span data-i18n="update.copyCommand">复制更新命令</span></button>
+                <button id="updateCopyUrlBtn" class="ws-btn-ghost" type="button"><span data-ws-icon="ui-external" data-size="12"></span><span data-i18n="update.copyUrl">复制 Release 链接</span></button>
+                <button id="updateAskAiBtn" class="ws-btn-ghost" type="button"><span data-ws-icon="ui-send" data-size="12"></span><span data-i18n="update.askAI">让 AI 协助更新</span></button>
               </div>
             </div>
           </details>
@@ -489,24 +536,24 @@
             <div class="ws-update-feedback-head">
               <span class="ws-update-feedback-title">
                 <span data-ws-icon="ui-feedback" data-size="13"></span>
-                <span>问题反馈与诊断</span>
+                <span data-i18n="feedback.title">问题反馈与诊断</span>
               </span>
-              <span class="ws-update-feedback-hint">自动脱敏，不含本机路径与用户名</span>
+              <span class="ws-update-feedback-hint" data-i18n="feedback.privacy">自动脱敏，不含本机路径与用户名</span>
             </div>
             <div class="ws-update-feedback-actions">
-              <button id="feedbackCopyDiagBtn" class="ws-btn-ghost" type="button"><span data-ws-icon="ui-copy" data-size="12"></span><span>复制诊断信息</span></button>
-              <a id="feedbackBugLink" class="ws-btn-ghost ws-update-feedback-link" href="https://github.com/burnerous/antigravity-sidecar-studio/issues/new?template=bug_report.yml" target="_blank" rel="noopener noreferrer"><span data-ws-icon="ui-external" data-size="12"></span><span>反馈 Bug</span></a>
-              <a id="feedbackFeatLink" class="ws-btn-ghost ws-update-feedback-link" href="https://github.com/burnerous/antigravity-sidecar-studio/issues/new?template=feature_request.yml" target="_blank" rel="noopener noreferrer"><span data-ws-icon="ui-external" data-size="12"></span><span>功能建议</span></a>
-              <button id="feedbackCopyUrlBtn" class="ws-btn-ghost" type="button" title="若侧边栏无法直接打开外链，可复制 GitHub Bug 反馈地址到浏览器"><span data-ws-icon="ui-copy" data-size="12"></span><span>复制反馈链接</span></button>
+              <button id="feedbackCopyDiagBtn" class="ws-btn-ghost" type="button"><span data-ws-icon="ui-copy" data-size="12"></span><span data-i18n="feedback.copyDiagnostics">复制诊断信息</span></button>
+              <a id="feedbackBugLink" class="ws-btn-ghost ws-update-feedback-link" href="https://github.com/burnerous/antigravity-sidecar-studio/issues/new?template=bug_report.yml" target="_blank" rel="noopener noreferrer"><span data-ws-icon="ui-external" data-size="12"></span><span data-i18n="feedback.bug">反馈 Bug</span></a>
+              <a id="feedbackFeatLink" class="ws-btn-ghost ws-update-feedback-link" href="https://github.com/burnerous/antigravity-sidecar-studio/issues/new?template=feature_request.yml" target="_blank" rel="noopener noreferrer"><span data-ws-icon="ui-external" data-size="12"></span><span data-i18n="feedback.feature">功能建议</span></a>
+              <button id="feedbackCopyUrlBtn" class="ws-btn-ghost" type="button" title="若侧边栏无法直接打开外链，可复制 GitHub Bug 反馈地址到浏览器" data-i18n-title="feedback.copyTitle"><span data-ws-icon="ui-copy" data-size="12"></span><span data-i18n="feedback.copyUrl">复制反馈链接</span></button>
             </div>
           </div>
         </div>
 
         <div class="ws-modal-footer ws-update-footer">
-          <button id="updateDismissBtn" class="ws-btn-ghost is-hidden" type="button">忽略此版本</button>
+          <button id="updateDismissBtn" class="ws-btn-ghost is-hidden" type="button" data-i18n="update.ignore">忽略此版本</button>
           <div class="ws-update-footer-right">
-            <button id="updateCheckNowBtn" class="ws-btn-secondary" type="button">检查更新</button>
-            <button id="updateApplyBtn" class="ws-btn-primary is-hidden" type="button">立即更新</button>
+            <button id="updateCheckNowBtn" class="ws-btn-secondary" type="button" data-i18n="update.check">检查更新</button>
+            <button id="updateApplyBtn" class="ws-btn-primary is-hidden" type="button" data-i18n="update.apply">立即更新</button>
           </div>
         </div>
       </div>
@@ -525,6 +572,15 @@
   <script src="/vendor/highlight.min.js"></script>
   <script src="/vendor/pdfjs/pdf.min.js"></script>
   <script src="/vendor/pdfjs/pdf.worker.min.js"></script>
+  <script src="/i18n.js"></script>
+  <script src="/i18n/zh-CN.js"></script>
+  <script src="/i18n/en.js"></script>
+  <script src="/i18n/zh-CN-update.js"></script>
+  <script src="/i18n/en-update.js"></script>
+  <script src="/i18n/zh-CN-previewers.js"></script>
+  <script src="/i18n/en-previewers.js"></script>
+  <script src="/shared.js"></script>
+  <script>window.WSI18n && window.WSI18n.applyDom();</script>
   <script src="/icons.js"></script>
   <script src="/previewers/pdf-viewer.js"></script>
   <script src="/previewers/docx-viewer.js"></script>

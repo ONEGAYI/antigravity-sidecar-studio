@@ -1,48 +1,9 @@
 (function (global) {
   'use strict';
 
-  function apiFetch(url, options) {
-    const f = global.sidecar && typeof global.sidecar.fetch === 'function'
-      ? global.sidecar.fetch.bind(global.sidecar)
-      : global.fetch.bind(global);
-    return f(url, options);
-  }
+  const t = (key, params, fallback = key) => global.WSI18n?.t(key, params) ?? fallback;
 
-  async function createHttpError(resp, prefix) {
-    let detail = '';
-    let payload = null;
-    try {
-      const raw = (await resp.text()).trim();
-      if (raw.startsWith('{')) {
-        payload = JSON.parse(raw);
-        if (typeof payload?.error === 'string' && payload.error.trim()) {
-          detail = payload.error.trim();
-        }
-      } else if (raw && raw.length <= 300) {
-        detail = raw;
-      }
-    } catch {}
-    const err = new Error(
-      detail ? `${prefix}: HTTP ${resp.status} (${detail})` : `${prefix}: HTTP ${resp.status}`
-    );
-    err.status = resp.status;
-    if (payload?.code) err.code = payload.code;
-    if (typeof payload?.canRequestExternalPreview === 'boolean') {
-      err.canRequestExternalPreview = payload.canRequestExternalPreview;
-    }
-    if (detail) err.serverError = detail;
-    return err;
-  }
-
-  function escapeHtml(str) {
-    return String(str ?? '').replace(/[&<>"']/g, (c) => ({
-      '&': '&amp;',
-      '<': '&lt;',
-      '>': '&gt;',
-      '"': '&quot;',
-      "'": '&#39;',
-    }[c]));
-  }
+  const { apiFetch, createHttpError, escapeHtml } = global.WSShared;
 
   function lexMarkdownBlocks(source) {
     const marked = global.marked;
@@ -265,7 +226,7 @@
 
     const MAX_TEXT_BYTES = 2 * 1024 * 1024;
     const resp = await apiFetch(`${rawUrl}&maxBytes=${MAX_TEXT_BYTES}`, { method: 'GET' });
-    if (!resp.ok) throw await createHttpError(resp, '读取文件失败');
+    if (!resp.ok) throw await createHttpError(resp, t('file.readFailed'));
     const hdrMtime = Number(resp.headers.get('X-File-Mtime'));
     if (!file.mtimeMs && Number.isFinite(hdrMtime) && hdrMtime > 0) {
       file.mtimeMs = hdrMtime;
@@ -293,10 +254,10 @@
     let editSeq = 0;
 
     const baseBadge = isMarkdown
-      ? 'Markdown 渲染'
+      ? t('text.markdown')
       : file.ext
-        ? `${file.ext.slice(1).toUpperCase()} 代码`
-        : '纯文本';
+        ? t('text.codeBadge', { extension: file.ext.slice(1).toUpperCase() })
+        : t('text.plain');
 
     let saveBtn = null;
     let autoSaveBtn = null;
@@ -307,11 +268,11 @@
         saveBtn.classList.toggle('is-dirty', dirty && !saving);
         saveBtn.disabled = saving || !canEdit;
         const saveIcon = global.WSIcons?.render ? global.WSIcons.render('ui-save', { size: 12 }) : '';
-        const label = saving ? '保存中...' : dirty ? '保存 *' : '保存';
-        saveBtn.innerHTML = `${saveIcon}<span>${label}</span>`;
+        const label = saving ? t('viewer.saving') : dirty ? t('viewer.saveDirty') : t('viewer.save');
+        saveBtn.innerHTML = `${saveIcon}<span>${escapeHtml(label)}</span>`;
       }
       if (dirty) {
-        onStatusBadge?.(`${baseBadge} · 未保存`);
+        onStatusBadge?.(t('text.unsaved', { badge: baseBadge }));
       } else {
         onStatusBadge?.(baseBadge);
       }
@@ -325,7 +286,7 @@
         return;
       }
       if (!dirty) {
-        if (!silent) showToast?.('当前无未保存修改', 1200);
+        if (!silent) showToast?.(t('text.unchanged'), 1200);
         return;
       }
       if (autoSaveTimer) {
@@ -344,7 +305,7 @@
             updateSaveUi();
             if (saveBtn) {
               const saveIcon = global.WSIcons?.render ? global.WSIcons.render('ui-save', { size: 12 }) : '';
-              saveBtn.innerHTML = `${saveIcon}<span>已保存</span>`;
+              saveBtn.innerHTML = `${saveIcon}<span>${escapeHtml(t('viewer.saved'))}</span>`;
               if (justSavedTimer) clearTimeout(justSavedTimer);
               justSavedTimer = setTimeout(() => {
                 if (!destroyed) updateSaveUi();
@@ -376,7 +337,7 @@
     function renderMarkdownInto(article, sourceText = text, { token, renderer } = {}) {
       const marked = global.marked;
       if (typeof marked?.parse !== 'function' || typeof global.DOMPurify?.sanitize !== 'function') {
-        const err = new Error('离线 Markdown 渲染引擎 (marked / DOMPurify) 未加载');
+        const err = new Error(t('text.vendor'));
         err.code = 'VENDOR_MISSING';
         throw err;
       }
@@ -430,7 +391,7 @@
           const placeholder = document.createElement('span');
           placeholder.style.cssText =
             'color:var(--ws-muted);font-size:11.5px;border:1px dashed var(--ws-border);padding:2px 6px;border-radius:4px;';
-          placeholder.textContent = `[已屏蔽外部图片: ${img.getAttribute('alt') || src}]`;
+          placeholder.textContent = t('viewer.externalImage', { source: img.getAttribute('alt') || src });
           img.replaceWith(placeholder);
         }
       }
@@ -464,7 +425,7 @@
         warn.style.cssText =
           'display:flex;align-items:center;gap:6px;padding:6px 12px;background:rgba(245,158,11,0.16);border-bottom:1px solid var(--ws-border);font-size:11.5px;';
         const warnIcon = global.WSIcons?.render ? global.WSIcons.render('ui-warn', { size: 13 }) : '';
-        warn.innerHTML = `${warnIcon}<span>文件超过 2MB，已安全截断显示前 2MB（大文件禁用在线编辑）。</span>`;
+        warn.innerHTML = `${warnIcon}<span>${escapeHtml(t('text.truncated'))}</span>`;
         stageEl.appendChild(warn);
       }
 
@@ -504,7 +465,7 @@
       }
       tbl.appendChild(tbody);
       if (canEdit) {
-        tbl.title = '双击任意行进入实时编辑';
+        tbl.title = t('text.editTable');
         tbl.addEventListener('dblclick', () => {
           if (isMarkdown) {
             mdMode = 'edit';
@@ -532,7 +493,7 @@
       if (!blocks.length) {
         const empty = document.createElement(canEdit ? 'button' : 'p');
         empty.className = 'ws-md-empty';
-        empty.textContent = '当前 Markdown 文档为空';
+        empty.textContent = t('text.emptyMarkdown');
         if (canEdit) {
           empty.type = 'button';
           empty.addEventListener('click', () => openLive({ insertAtOffset: text.length }));
@@ -548,7 +509,7 @@
         article.appendChild(blockEl);
       });
       if (canEdit) {
-        article.title = '双击任意段落进入预览直编';
+        article.title = t('text.editParagraph');
         article.addEventListener('dblclick', (e) => {
           if (e.target.closest?.('a, input, button')) return;
           const blockEl = e.target.closest?.('.ws-md-rendered-block');
@@ -649,7 +610,7 @@
 
         if (!block.content.trim() || block.type === 'def') {
           renderedEl.classList.add('ws-md-live-empty');
-          renderedEl.textContent = block.type === 'def' ? '（链接定义，点击编辑）' : '（空段落，点击编辑）';
+          renderedEl.textContent = block.type === 'def' ? t('text.linkDefinition') : t('text.emptyParagraph');
         } else {
           renderMarkdownInto(renderedEl, block.content, { token: block.token, renderer });
         }
@@ -714,7 +675,7 @@
         if (block.type === 'blockquote') ta.classList.add('is-quote');
         ta.rows = 1;
         ta.spellcheck = false;
-        ta.setAttribute('aria-label', '编辑 Markdown 段落');
+        ta.setAttribute('aria-label', t('text.editMarkdown'));
         ta.value = block.content;
         const edit = { block, blockEl, textarea: ta, composing: false };
         activeEdit = edit;
@@ -776,14 +737,14 @@
         addButton('`', () => wrapSelection('`'));
         addButton('H2', () => toggleLines('## ', true));
         addButton('H3', () => toggleLines('### ', true));
-        addButton('列表', () => toggleLines('- '));
-        addButton('引用', () => toggleLines('> '));
-        addButton('+ 插块', () => insertBlock(doc.blocks[index + 1]));
-        addButton('删除', () => {
+        addButton(t('text.list'), () => toggleLines('- '));
+        addButton(t('text.quote'), () => toggleLines('> '));
+        addButton(t('text.insertBlock'), () => insertBlock(doc.blocks[index + 1]));
+        addButton(t('common.delete'), () => {
           ta.value = '';
           commitActiveBlock();
         }, 'is-danger');
-        addButton('完成', () => commitActiveBlock(), 'is-primary');
+        addButton(t('common.done'), () => commitActiveBlock(), 'is-primary');
 
         ta.addEventListener('compositionstart', () => { edit.composing = true; });
         ta.addEventListener('compositionend', () => {
@@ -842,7 +803,7 @@
       const add = document.createElement('button');
       add.type = 'button';
       add.className = 'ws-md-live-add';
-      add.textContent = '+ 添加新段落';
+      add.textContent = t('text.addParagraph');
       add.addEventListener('click', () => insertBlock());
       article.appendChild(add);
 
@@ -983,15 +944,15 @@
       const seg = document.createElement('div');
       seg.className = 'ws-seg';
       const modes = [
-        { key: 'rendered', label: '排版预览' },
+        { key: 'rendered', label: t('text.rendered') },
         ...(canEdit
           ? [
-              { key: 'live', label: `${editIcon}<span>预览直编</span>`, html: true },
-              { key: 'edit', label: '源码编辑' },
-              { key: 'split', label: '双栏同屏' },
+              { key: 'live', label: `${editIcon}<span>${escapeHtml(t('text.inlineEdit'))}</span>`, html: true },
+              { key: 'edit', label: t('text.sourceEdit') },
+              { key: 'split', label: t('text.split') },
             ]
           : []),
-        { key: 'source', label: '源码' },
+        { key: 'source', label: t('text.source') },
       ];
       for (const m of modes) {
         const btn = document.createElement('button');
@@ -1026,11 +987,11 @@
         seg.className = 'ws-seg';
         const bView = document.createElement('button');
         bView.type = 'button';
-        bView.textContent = '只读高亮';
+        bView.textContent = t('text.readOnly');
         bView.className = codeMode === 'view' ? 'is-active' : '';
         const bEdit = document.createElement('button');
         bEdit.type = 'button';
-        bEdit.innerHTML = `${editIcon}<span>实时编辑</span>`;
+        bEdit.innerHTML = `${editIcon}<span>${escapeHtml(t('text.liveEdit'))}</span>`;
         bEdit.className = codeMode === 'edit' ? 'is-active' : '';
 
         bView.addEventListener('click', () => {
@@ -1052,7 +1013,7 @@
       const wrapBtn = document.createElement('button');
       wrapBtn.type = 'button';
       wrapBtn.className = `ws-chip-btn ${softWrap ? 'is-active' : ''}`;
-      wrapBtn.textContent = '自动换行';
+      wrapBtn.textContent = t('text.wrap');
       wrapBtn.addEventListener('click', () => {
         softWrap = !softWrap;
         wrapBtn.classList.toggle('is-active', softWrap);
@@ -1068,8 +1029,8 @@
       autoSaveBtn = document.createElement('button');
       autoSaveBtn.type = 'button';
       autoSaveBtn.className = `ws-chip-btn ${autoSave ? 'is-active' : ''}`;
-      autoSaveBtn.textContent = '自动保存';
-      autoSaveBtn.title = '输入停止 1 秒后自动保存回磁盘';
+      autoSaveBtn.textContent = t('viewer.autoSave');
+      autoSaveBtn.title = t('text.autoSaveTitle');
       autoSaveBtn.addEventListener('click', () => {
         autoSave = !autoSave;
         autoSaveBtn.classList.toggle('is-active', autoSave);
@@ -1079,7 +1040,7 @@
       saveBtn = document.createElement('button');
       saveBtn.type = 'button';
       saveBtn.className = 'ws-chip-btn';
-      saveBtn.title = '立即保存回磁盘 (Ctrl+S)';
+      saveBtn.title = t('text.saveTitle');
       saveBtn.addEventListener('click', () => performSave({ silent: false }));
 
       right.append(autoSaveBtn, saveBtn);
@@ -1090,15 +1051,15 @@
     copyBtn.className = 'ws-btn-ghost';
     const copyIcon = global.WSIcons?.render ? global.WSIcons.render('ui-copy', { size: 12 }) : '';
     const setCopyLabel = (label) => {
-      copyBtn.innerHTML = `${copyIcon}<span>${label}</span>`;
+      copyBtn.innerHTML = `${copyIcon}<span>${escapeHtml(label)}</span>`;
     };
-    setCopyLabel('复制全文');
+    setCopyLabel(t('text.copyAll'));
     copyBtn.addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(text);
-        copyBtn.textContent = '✓ 已复制';
+        copyBtn.textContent = t('text.copied');
         setTimeout(() => {
-          setCopyLabel('复制全文');
+          setCopyLabel(t('text.copyAll'));
         }, 1400);
       } catch {}
     });
@@ -1107,6 +1068,7 @@
     toolbarEl.append(left, right);
 
     keyHandler = (e) => {
+      if (document.querySelector('dialog[open]')) return;
       if (destroyed || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       if (e.target?.classList?.contains('ws-md-block-editor')) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {

@@ -1,6 +1,8 @@
 (function (global) {
   'use strict';
 
+  const t = (key, params, fallback = key) => global.WSI18n?.t(key, params) ?? fallback;
+
   const {
     renderDocxPreview,
     renderImagePreview,
@@ -11,9 +13,11 @@
     renderXlsxPreview,
     createTrajectoryController,
   } = global.WSModules || {};
+  const { apiFetch, createHttpError, escapeHtml, classifyClientExt } = global.WSShared;
 
   const $ = (id) => document.getElementById(id);
   const WSIcons = global.WSIcons;
+  const previewEmptyTemplate = $('previewEmptyState').cloneNode(true);
   if (WSIcons?.hydrate) WSIcons.hydrate(document);
 
   function motionOpen(el) {
@@ -189,7 +193,7 @@
       copyBtn?.classList.remove('is-hidden');
       dismissBtn?.classList.remove('is-hidden');
       const missingCount = state.missingVendorAssets.length || missingFrontend.length;
-      bannerText.textContent = `检测到缺少 ${missingCount} 项离线预览依赖（sidecars/studio/node_modules），请使用官方 Release 离线包覆盖安装或运行 npm ci 修复后再点击「重载面板」。`;
+      bannerText.textContent = t('vendor.missing', { count: missingCount });
       banner.classList.toggle('is-hidden', state.vendorBannerDismissed);
       return;
     }
@@ -199,7 +203,7 @@
       banner.classList.add('is-ready');
       copyBtn?.classList.add('is-hidden');
       dismissBtn?.classList.add('is-hidden');
-      bannerText.textContent = '离线前端依赖已就绪，点击「重载面板」即可恢复文档预览（无需重启 Antigravity）。';
+      bannerText.textContent = t('vendor.ready');
       banner.classList.remove('is-hidden');
       return;
     }
@@ -219,7 +223,7 @@
       }
       global.sessionStorage?.setItem(VENDOR_AUTO_RELOAD_KEY, String(Date.now()));
     } catch {}
-    showToast('检测到离线依赖已就绪，正在自动重载工作台...', 1800);
+    showToast(t('vendor.autoReload'), 1800);
     global.location.reload();
     return true;
   }
@@ -244,7 +248,7 @@
   async function requestPanelReload({ reason = 'manual', allowWhenMissing = false } = {}) {
     if (state.activeController?.isDirty?.() && Date.now() >= state.refreshDirtyConfirmUntil) {
       state.refreshDirtyConfirmUntil = Date.now() + 4000;
-      showToast('当前文档有未保存修改，请在 4 秒内再次点击以重载工作台', 3200);
+      showToast(t('vendor.reloadDirty'), 3200);
       return false;
     }
     state.refreshDirtyConfirmUntil = 0;
@@ -260,7 +264,7 @@
               state.vendorForceReloadUntil = Date.now() + 5000;
               startVendorRecoveryWatcher();
               const count = health.missingVendorCount || state.missingVendorAssets.length || getMissingFrontendVendors().length;
-              showToast(`仍检测到缺少 ${count} 项离线依赖，请先完成安装（5 秒内再次点击可强制重载）`, 3500);
+              showToast(t('vendor.stillMissing', { count }), 3500);
               return false;
             }
           }
@@ -270,7 +274,7 @@
 
     state.vendorForceReloadUntil = 0;
     if (reason === 'vendor-ready' || reason === 'boot-changed') {
-      showToast('检测到后台或依赖已更新，正在重载工作台...', 1500);
+      showToast(t('vendor.reloading'), 1500);
     }
     global.location.reload();
     return true;
@@ -296,7 +300,7 @@
   }
 
   $('wsVendorCopyCmdBtn')?.addEventListener('click', () => {
-    copyText(buildVendorRepairCommand(), '已复制离线依赖修复命令');
+    copyText(buildVendorRepairCommand(), t('vendor.repairCopied'));
   });
   $('wsVendorReloadBtn')?.addEventListener('click', () => {
     requestPanelReload({ reason: 'banner-reload' });
@@ -373,13 +377,6 @@
   });
 
   // ---------- Helper HTTP wrappers ----------
-  function apiFetch(url, options) {
-    const f = global.sidecar && typeof global.sidecar.fetch === 'function'
-      ? global.sidecar.fetch.bind(global.sidecar)
-      : global.fetch.bind(global);
-    return f(url, options);
-  }
-
   async function postJson(url, body) {
     const res = await apiFetch(url, {
       method: 'POST',
@@ -394,32 +391,6 @@
     const res = await apiFetch(url, { method: 'GET' });
     if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
     return res.json();
-  }
-
-  async function createHttpError(resp, prefix) {
-    let detail = '';
-    let payload = null;
-    try {
-      const raw = (await resp.text()).trim();
-      if (raw.startsWith('{')) {
-        payload = JSON.parse(raw);
-        if (typeof payload?.error === 'string' && payload.error.trim()) {
-          detail = payload.error.trim();
-        }
-      } else if (raw && raw.length <= 300) {
-        detail = raw;
-      }
-    } catch {}
-    const err = new Error(
-      detail ? `${prefix}: HTTP ${resp.status} (${detail})` : `${prefix}: HTTP ${resp.status}`
-    );
-    err.status = resp.status;
-    if (payload?.code) err.code = payload.code;
-    if (typeof payload?.canRequestExternalPreview === 'boolean') {
-      err.canRequestExternalPreview = payload.canRequestExternalPreview;
-    }
-    if (detail) err.serverError = detail;
-    return err;
   }
 
   // ---------- Appearance Preferences ----------
@@ -494,6 +465,30 @@
       prismVariant: btn.dataset.appearanceVariant,
     }));
   });
+  if (global.WSI18n) {
+    const language = global.WSI18n;
+    const languageOptions = $('appearancePopover').querySelectorAll('[data-language-pref]');
+    const pref = language.getPreference();
+    const systemLocale = language.resolveLocale('auto');
+    for (const option of languageOptions) {
+      const nextPref = option.dataset.languagePref;
+      option.setAttribute('aria-pressed', String(nextPref === pref));
+      if (nextPref === systemLocale) {
+        const systemLanguage = option.querySelector('.ws-appearance-option-name');
+        $('appearanceAutoLanguage').textContent = t('language.autoDescription', { language: systemLanguage.textContent });
+      }
+      option.addEventListener('click', async () => {
+        if (nextPref === language.getPreference()) return;
+        if (!(await confirmDiscardIfDirty())) return;
+        const result = language.setPreference(nextPref);
+        if (!result.ok) {
+          showToast(t('language.saveFailed'));
+        } else if (result.changed) {
+          global.location.reload();
+        }
+      });
+    }
+  }
   $('appearanceReducedMotionInput').addEventListener('change', (e) => {
     setAppearance({ motion: e.target.checked ? 'reduced' : 'full' });
   });
@@ -575,6 +570,7 @@
     setTreeCollapsed(next);
   });
   global.addEventListener('keydown', (e) => {
+    if (document.querySelector('dialog[open]')) return;
     if (e.key === 'Escape' && state.updateModalOpen) {
       e.preventDefault();
       closeUpdateModal({ restoreFocus: true });
@@ -679,8 +675,8 @@
       const btnNative = document.createElement('button');
       btnNative.type = 'button';
       btnNative.className = 'ws-tree-mini-btn';
-      btnNative.textContent = '原生';
-      btnNative.title = '在 Antigravity 原生标签页打开';
+      btnNative.textContent = t('tree.native');
+      btnNative.title = t('tree.nativeTitle');
       btnNative.addEventListener('click', (e) => {
         e.stopPropagation();
         openInNativeTab(item);
@@ -689,8 +685,8 @@
       const btnSend = document.createElement('button');
       btnSend.type = 'button';
       btnSend.className = 'ws-tree-mini-btn';
-      btnSend.textContent = '引用';
-      btnSend.title = '发送文件路径给 AI';
+      btnSend.textContent = t('tree.quote');
+      btnSend.title = t('menu.sendPath');
       btnSend.addEventListener('click', (e) => {
         e.stopPropagation();
         sendFilePathToAgent(item);
@@ -743,14 +739,14 @@
     container.innerHTML = '';
 
     if (!state.activeRoot) {
-      $('treeRootMeta').textContent = '未检测到打开的工作区';
+      $('treeRootMeta').textContent = t('tree.noWorkspace');
       container.innerHTML =
-        '<div class="ws-tree-empty">当前对话未绑定工作区目录；有文件打开时将显示在上方标签栏。</div>';
+        `<div class="ws-tree-empty">${escapeHtml(t('tree.noWorkspaceHelp'))}</div>`;
       return;
     }
 
     const rootObj = state.roots.find((r) => r.path === state.activeRoot);
-    $('treeRootMeta').textContent = `根目录: ${rootObj?.name || state.activeRoot}`;
+    $('treeRootMeta').textContent = t('tree.root', { name: rootObj?.name || state.activeRoot });
     $('treeRootMeta').title = state.activeRoot;
 
     if (state.searchQuery) {
@@ -762,7 +758,7 @@
         );
         const items = res.items || [];
         if (!items.length) {
-          container.innerHTML = '<div class="ws-tree-empty">没有匹配的文件</div>';
+          container.innerHTML = `<div class="ws-tree-empty">${escapeHtml(t('tree.noMatches'))}</div>`;
           return;
         }
         for (const item of items) {
@@ -771,11 +767,11 @@
         if (res.truncated) {
           const note = document.createElement('div');
           note.className = 'ws-tree-empty';
-          note.textContent = `已显示前 ${items.length} 条匹配（共扫描 ${res.scanned} 项）`;
+          note.textContent = t('tree.searchLimit', { count: items.length, scanned: res.scanned });
           container.appendChild(note);
         }
       } catch (err) {
-        container.innerHTML = `<div class="ws-tree-empty">搜索失败: ${err.message}</div>`;
+        container.innerHTML = `<div class="ws-tree-empty">${escapeHtml(t('tree.searchFailed', { error: err.message }))}</div>`;
       }
       return;
     }
@@ -785,7 +781,7 @@
     }
     const rootItems = state.dirCache.get(state.activeRoot) || [];
     if (!rootItems.length) {
-      container.innerHTML = '<div class="ws-tree-empty">目录为空</div>';
+      container.innerHTML = `<div class="ws-tree-empty">${escapeHtml(t('tree.empty'))}</div>`;
       return;
     }
     renderDirNodes(container, state.activeRoot, 0);
@@ -892,9 +888,9 @@
     } else if (act === 'native') {
       openInNativeTab(item);
     } else if (act === 'copy-rel') {
-      await copyText(item.relPath || item.name, '已复制相对路径');
+      await copyText(item.relPath || item.name, t('tree.copiedRelative'));
     } else if (act === 'copy-abs') {
-      await copyText(item.path, '已复制绝对路径');
+      await copyText(item.path, t('tree.copiedAbsolute'));
     } else if (act === 'send-path') {
       await sendFilePathToAgent(item);
     }
@@ -923,7 +919,7 @@
         return true;
       }
     } catch {}
-    showToast('剪贴板写入受限');
+    showToast(t('common.clipboardBlocked'));
     return false;
   }
 
@@ -931,9 +927,9 @@
     if (!file?.uri) return;
     if (global.sidecar?.ui?.toggleAuxPane) {
       global.sidecar.ui.toggleAuxPane({ tabType: 'fileView', uri: file.uri });
-      showToast(`已请求原生打开 ${file.name}`);
+      showToast(t('preview.nativeRequested', { name: file.name }));
     } else {
-      showToast('当前独立浏览器模式不支持原生标签页打开');
+      showToast(t('preview.nativeUnavailable'));
     }
   }
 
@@ -958,17 +954,17 @@
       } catch {}
       if (!res.ok || !resData?.success) {
         const errMsg = resData?.error || `HTTP ${res.status}`;
-        showToast(`本地打开失败: ${errMsg}`, 3000);
+        showToast(t('preview.localFailed', { error: errMsg }), 3000);
         return false;
       }
       if (resData.mode === 'open-with') {
-        showToast(`未设置默认应用，已调起系统打开方式：${file.name}`, 2400);
+        showToast(t('preview.chooseApp', { name: file.name }), 2400);
       } else {
-        showToast(`已使用本机默认应用打开 ${file.name}`, 2000);
+        showToast(t('preview.localOpened', { name: file.name }), 2000);
       }
       return true;
     } catch (err) {
-      showToast(`本地打开失败: ${err?.message || String(err)}`, 3000);
+      showToast(t('preview.localFailed', { error: err?.message || String(err) }), 3000);
       return false;
     } finally {
       state.localOpenInFlight = false;
@@ -990,19 +986,19 @@
         if (result?.success === true) result = result.result;
       }
       if (result === false || result?.success === false) {
-        throw new Error(result?.error || result?.message || '宿主未确认发送');
+        throw new Error(result?.error || result?.message || t('quote.hostUnconfirmed'));
       }
-      showToast('已发送给当前对话');
+      showToast(t('quote.sent'));
       return true;
     } catch (err) {
-      showToast(`发送失败: ${err?.message || String(err)}`);
+      showToast(t('quote.sendFailed', { error: err?.message || String(err) }));
       return false;
     }
   }
 
   async function sendFilePathToAgent(file) {
     const loc = file.relPath || file.path;
-    await sendToAgent(`请查看文件 \`${loc}\`（路径：\`${file.path}\`）`);
+    await sendToAgent(t('quote.filePrompt', { name: loc, path: file.path }));
   }
 
   function pathKey(p) {
@@ -1029,6 +1025,30 @@
     }
   }
 
+  const previewConfirmDialog = $('previewConfirmDialog');
+  $('previewConfirmCancel').addEventListener('click', () => previewConfirmDialog.close());
+  $('previewConfirmAccept').addEventListener('click', () => previewConfirmDialog.close('accept'));
+  previewConfirmDialog.addEventListener('click', (e) => {
+    if (e.target !== previewConfirmDialog) return;
+    const { left, top, right, bottom } = previewConfirmDialog.getBoundingClientRect();
+    if (e.clientX < left || e.clientX > right || e.clientY < top || e.clientY > bottom) {
+      previewConfirmDialog.close();
+    }
+  });
+
+  function confirmPreviewAction(message, acceptLabel) {
+    if (previewConfirmDialog.open) return Promise.resolve(false);
+    $('previewConfirmMessage').textContent = message;
+    $('previewConfirmAccept').textContent = acceptLabel;
+    previewConfirmDialog.returnValue = '';
+    previewConfirmDialog.showModal();
+    return new Promise((resolve) => {
+      previewConfirmDialog.addEventListener('close', () => {
+        resolve(previewConfirmDialog.returnValue === 'accept');
+      }, { once: true });
+    });
+  }
+
   async function confirmDiscardIfDirty() {
     const ctrl = state.activeController;
     if (!ctrl?.isDirty?.()) return true;
@@ -1038,7 +1058,7 @@
       } catch {}
     }
     if (!ctrl.isDirty?.()) return true;
-    return global.confirm('当前文件有未保存的修改，确定放弃修改并继续吗？');
+    return confirmPreviewAction(t('confirm.discard'), t('confirm.discardAction'));
   }
 
   // ---------- Document Preview Engine ----------
@@ -1048,17 +1068,17 @@
       const scope = file?.accessScope || '';
       accessBadge.classList.remove('is-external');
       if (scope === 'external-preview') {
-        accessBadge.textContent = '工作区外 · 只读';
-        accessBadge.title = '本次会话手动授权的工作区外只读预览（不支持保存或覆盖）';
+        accessBadge.textContent = t('preview.externalBadge');
+        accessBadge.title = t('preview.externalTitle');
         accessBadge.classList.add('is-external');
         accessBadge.classList.remove('is-hidden');
       } else if (scope === 'cross-conv-brain') {
-        accessBadge.textContent = '跨对话 · 只读';
-        accessBadge.title = '来自其他对话产物目录的只读预览';
+        accessBadge.textContent = t('preview.crossConversationBadge');
+        accessBadge.title = t('preview.crossConversationTitle');
         accessBadge.classList.remove('is-hidden');
       } else if (scope === 'brain') {
-        accessBadge.textContent = '对话产物 · 只读';
-        accessBadge.title = '当前对话产物目录（只读预览，不支持直接覆盖保存）';
+        accessBadge.textContent = t('preview.artifactBadge');
+        accessBadge.title = t('preview.artifactTitle');
         accessBadge.classList.remove('is-hidden');
       } else {
         accessBadge.textContent = '';
@@ -1071,8 +1091,8 @@
       const blockedLocal = file?.canOpenLocal === false;
       openLocalBtn.disabled = blockedLocal || state.localOpenInFlight;
       openLocalBtn.title = blockedLocal
-        ? '当前文件处于跨对话或工作区外只读预览，不支持通过本机默认应用打开'
-        : '使用本机的默认应用打开';
+        ? t('preview.openLocalUnavailable')
+        : t('preview.openLocalTitle');
     }
   }
 
@@ -1141,7 +1161,7 @@
     subtoolbar.innerHTML = '';
 
     const stage = $('previewStage');
-    stage.innerHTML = '<div class="ws-empty-welcome"><p>正在加载预览...</p></div>';
+    stage.innerHTML = `<div class="ws-empty-welcome"><p>${escapeHtml(t('preview.loading'))}</p></div>`;
 
     const activeTreeKey = pathKey(file.path);
     for (const row of document.querySelectorAll('.ws-tree-row')) {
@@ -1166,7 +1186,7 @@
           runCleanups();
           return;
         }
-        const statResult = statResp.ok ? await statResp.json() : await createHttpError(statResp, '读取文件失败');
+        const statResult = statResp.ok ? await statResp.json() : await createHttpError(statResp, t('file.readFailed'));
         if (openSeq !== state.previewOpenSeq) {
           runCleanups();
           return;
@@ -1179,7 +1199,7 @@
 
         const stData = statResult;
         if (stData?.success && stData.exists === false) {
-          const missingErr = new Error('读取文件失败: HTTP 404 (File or directory not found)');
+          const missingErr = new Error(t('file.notFound'));
           missingErr.status = 404;
           throw missingErr;
         }
@@ -1261,9 +1281,7 @@
         if (res.status === 409 && !force) {
           const conflictMtime = resData?.currentMtimeMs ?? null;
           const conflictVersion = resData?.currentVersion || '';
-          const ok = global.confirm(
-            '该文件在编辑期间已被外部或 AI 更新，是否仍用当前修改覆盖保存？'
-          );
+          const ok = await confirmPreviewAction(t('confirm.overwrite'), t('confirm.overwriteAction'));
           if (ok) {
             return saveFile({
               content,
@@ -1281,7 +1299,7 @@
 
         if (!res.ok || !resData?.success) {
           const errMsg = resData?.error || `HTTP ${res.status}`;
-          showToast(`保存失败: ${errMsg}`, 2800);
+          showToast(t('file.saveFailed', { error: errMsg }), 2800);
           return { success: false, error: errMsg };
         }
 
@@ -1297,12 +1315,12 @@
           upsertOpenTab(state.activeFile);
         }
         if (!silent) {
-          showToast(`已保存：${file.name}`, 1600);
+          showToast(t('file.saved', { name: file.name }), 1600);
         }
         return resData;
       } catch (err) {
         const msg = err?.message || String(err);
-        showToast(`保存失败: ${msg}`, 2800);
+        showToast(t('file.saveFailed', { error: msg }), 2800);
         return { success: false, error: msg };
       }
     };
@@ -1323,14 +1341,14 @@
         const result = await res.json().catch(() => null);
         if (!res.ok || !result?.success) {
           const error = result?.error || 'HTTP ' + res.status;
-          showToast('另存失败：' + error, 2800);
+          showToast(t('file.saveAsFailed', { error }), 2800);
           return { success: false, error, status: res.status };
         }
         await reloadExpandedDirs().catch(() => {});
         return result;
       } catch (err) {
         const error = err?.message || String(err);
-        showToast('另存失败：' + error, 2800);
+        showToast(t('file.saveAsFailed', { error }), 2800);
         return { success: false, error };
       }
     };
@@ -1411,7 +1429,7 @@
   }
 
   function renderPreviewErrorCard(stage, err, file) {
-    const msg = String(err?.message || err || '未知错误');
+    const msg = String(err?.message || err || t('common.unknownError'));
     const missingForCat = getMissingVendorsForCategory(file?.category);
     const missingAny = getMissingFrontendVendors();
     const looksLikeVendorCrash =
@@ -1435,19 +1453,19 @@
       startVendorRecoveryWatcher();
       const missingList = missingForCat.length ? missingForCat : missingAny;
       if (state.backendVendorReady) {
-        title.textContent = '需要重载面板以启用文档预览';
+        title.textContent = t('vendor.reloadTitle');
         desc.textContent =
-          '离线前端库已在磁盘就绪，但当前界面是在依赖补装前打开的。请点击下方「重载面板」或右上角刷新按钮完成加载（无需重启 Antigravity）。';
+          t('vendor.reloadHelp');
       } else {
-        title.textContent = '缺少离线预览依赖 (node_modules)';
+        title.textContent = t('vendor.missingTitle');
         desc.textContent =
-          '检测到插件目录缺少离线前端依赖（常见于通过源码包或第三方市场安装）。请改用官方 Release 离线整合包覆盖安装，或在插件 sidecars/studio 目录运行 npm ci 后点击「重载面板」。';
+          t('vendor.missingHelp');
       }
 
       if (missingList.length > 0) {
         const detail = document.createElement('p');
         detail.className = 'ws-error-detail';
-        detail.textContent = `未加载组件：${missingList.map((v) => v.label).join('、')}`;
+        detail.textContent = t('vendor.unloaded', { components: missingList.map((v) => v.label).join('、') });
         card.appendChild(detail);
       }
 
@@ -1457,7 +1475,7 @@
       const reloadBtn = document.createElement('button');
       reloadBtn.type = 'button';
       reloadBtn.className = 'ws-btn-primary ws-btn-xs';
-      reloadBtn.textContent = '重载面板';
+      reloadBtn.textContent = t('vendor.reload');
       reloadBtn.addEventListener('click', () => {
         requestPanelReload({ reason: 'error-card' });
       });
@@ -1467,9 +1485,9 @@
         const copyBtn = document.createElement('button');
         copyBtn.type = 'button';
         copyBtn.className = 'ws-btn-ghost ws-btn-xs';
-        copyBtn.textContent = '复制修复命令';
+        copyBtn.textContent = t('vendor.copyRepair');
         copyBtn.addEventListener('click', () => {
-          copyText(buildVendorRepairCommand(), '已复制离线依赖修复命令');
+          copyText(buildVendorRepairCommand(), t('vendor.repairCopied'));
         });
         actions.appendChild(copyBtn);
       }
@@ -1478,8 +1496,8 @@
         const localOpenBtn = document.createElement('button');
         localOpenBtn.type = 'button';
         localOpenBtn.className = 'ws-btn-ghost ws-btn-xs';
-        localOpenBtn.textContent = '本地打开';
-        localOpenBtn.title = '使用本机的默认应用打开';
+        localOpenBtn.textContent = t('preview.openLocal');
+        localOpenBtn.title = t('preview.openLocalTitle');
         localOpenBtn.addEventListener('click', () => openInLocalApp(file, localOpenBtn));
         actions.appendChild(localOpenBtn);
       }
@@ -1491,8 +1509,8 @@
 
       if (err?.status === 403 && err.code === 'OUTSIDE_WORKSPACE'
         && err.canRequestExternalPreview === true && file?.path) {
-        title.textContent = '工作区外文件需要手动授权只读预览';
-        desc.textContent = '出于安全隔离，Sidecar Studio 默认仅自动读取当前工作区与对话产物目录内的文件。请核对下方完整路径，确认可信后再授权本次会话临时只读预览（不支持保存或覆盖）。';
+        title.textContent = t('preview.grantTitle');
+        desc.textContent = t('preview.grantHelp');
 
         const pathBox = document.createElement('div');
         pathBox.className = 'ws-error-path-box';
@@ -1504,11 +1522,11 @@
         confirmBtn.type = 'button';
         confirmBtn.id = 'wsConfirmExternalPreviewBtn';
         confirmBtn.className = 'ws-btn-primary ws-btn-xs';
-        confirmBtn.textContent = '仅本次会话只读预览';
+        confirmBtn.textContent = t('preview.grantButton');
         confirmBtn.addEventListener('click', async () => {
           if (confirmBtn.disabled || openSeq !== state.previewOpenSeq) return;
           confirmBtn.disabled = true;
-          confirmBtn.textContent = '授权中...';
+          confirmBtn.textContent = t('preview.grantPending');
 
           let grantData;
           try {
@@ -1519,7 +1537,7 @@
             });
             if (openSeq !== state.previewOpenSeq) return;
             if (!res.ok) {
-              const grantErr = await createHttpError(res, '授权只读预览失败');
+              const grantErr = await createHttpError(res, t('preview.grantError'));
               grantErr.canRequestExternalPreview = false;
               throw grantErr;
             }
@@ -1545,12 +1563,12 @@
           file.canOpenLocal = false;
           file.awaitingExternalAuth = false;
           upsertOpenTab(file);
-          showToast('已授权本次会话临时只读预览', 2000);
+          showToast(t('preview.granted'), 2000);
           await openFilePreview(file, { skipDirtyCheck: true });
         });
         actions.appendChild(confirmBtn);
       } else {
-        title.textContent = '文档预览失败';
+        title.textContent = t('preview.failed');
         desc.textContent = msg;
       }
 
@@ -1558,8 +1576,8 @@
         const copyBtn = document.createElement('button');
         copyBtn.type = 'button';
         copyBtn.className = 'ws-btn-ghost ws-btn-xs';
-        copyBtn.textContent = '复制路径';
-        copyBtn.addEventListener('click', () => copyText(file.path, '已复制文件路径'));
+        copyBtn.textContent = t('preview.copyPath');
+        copyBtn.addEventListener('click', () => copyText(file.path, t('preview.pathCopied')));
         actions.appendChild(copyBtn);
         card.appendChild(actions);
       }
@@ -1613,7 +1631,7 @@
 
     const matchedRoot = findContainingRoot(file.path);
     if (!matchedRoot) {
-      showToast('该文件不在当前工作区目录树中');
+      showToast(t('tree.fileOutside'));
       return;
     }
 
@@ -1686,7 +1704,7 @@
       (r) => pathKey(r.dataset.path) === targetKey
     );
     if (!targetRow) {
-      showToast('未在工作区目录树中找到该文件');
+      showToast(t('tree.fileNotFound'));
       return;
     }
     targetRow.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -1694,7 +1712,7 @@
     void targetRow.offsetWidth;
     targetRow.classList.add('is-located-flash');
     setTimeout(() => targetRow.classList.remove('is-located-flash'), 1600);
-    showToast(`已在文件树中定位：${file.name}`, 1800);
+    showToast(t('tree.fileLocated', { name: file.name }), 1800);
   }
 
   // ---------- Quote Selection & Composer ----------
@@ -1744,7 +1762,7 @@
     motionClose(quoteFab);
     state.pendingQuote = { file: state.activeFile, text, locationLabel };
     const loc = locationLabel ? ` (${locationLabel})` : '';
-    $('quoteSourceMeta').textContent = `来源：${state.activeFile.relPath || state.activeFile.name}${loc}`;
+    $('quoteSourceMeta').textContent = t('quote.source', { file: state.activeFile.relPath || state.activeFile.name, location: loc });
     $('quoteExcerptBox').textContent = text;
     $('quoteCommentInput').value = '';
     motionOpen($('quoteModal'));
@@ -1770,9 +1788,8 @@
       .split('\n')
       .map((l) => `> ${l}`)
       .join('\n');
-    const message = `引用文档 \`${pathLabel}\`${loc}：\n${quotedBlock}${
-      comment ? `\n\n修改/处理意见：${comment}` : '\n\n请针对以上内容提供分析或修改建议。'
-    }`;
+    const instructions = comment ? t('quote.promptComment', { comment }) : t('quote.promptDefault');
+    const message = t('quote.excerptPrompt', { file: pathLabel, location: loc, excerpt: quotedBlock, instructions });
 
     motionClose($('quoteModal'));
     await sendToAgent(message);
@@ -1832,7 +1849,7 @@
       items.push(...pending.slice(0, available));
       // Keep the fallback copy until the conversation queue has been saved.
       if (saveStagedComments() && saveStagedComments(remaining, defaultKey) && remaining.length) {
-        showToast(`当前对话已暂存 ${MAX_STAGED_COMMENTS} 条，另有 ${remaining.length} 条保留在默认暂存篮`);
+        showToast(t('staged.spillover', { limit: MAX_STAGED_COMMENTS, remaining: remaining.length }));
       }
     }
     renderStagedCommentsUi();
@@ -1849,15 +1866,15 @@
   }
 
   function formatStagedCommentsMessage(items, overallNote = '') {
-    const header = `请处理以下 ${items.length} 条文档批注：`;
+    const header = t('staged.promptHeader', { count: items.length });
     const note = overallNote.trim();
-    const noteLine = note ? `\n整体要求：${note}` : '';
+    const noteLine = note ? t('staged.promptInstructions', { note }) : '';
     const blocks = items.map((item, idx) => {
-      const pathLabel = item.file.relPath || item.file.path || item.file.name || '未知文档';
+      const pathLabel = item.file.relPath || item.file.path || item.file.name || t('quote.unknownDocument');
       const loc = item.locationLabel ? ` [${item.locationLabel}]` : '';
       const quoted = item.text.split(/\r?\n/).map((line) => `> ${line}`).join('\n');
-      const comment = item.comment.trim() || '请参考此引用片段';
-      return `### ${idx + 1}. \`${pathLabel}\`${loc}\n${quoted}\n- 批注：${comment}`;
+      const comment = item.comment.trim() || t('staged.defaultComment');
+      return t('staged.promptNote', { index: idx + 1, file: pathLabel, location: loc, excerpt: quoted, comment });
     });
     return `${header}${noteLine}\n\n${blocks.join('\n\n')}`;
   }
@@ -1873,7 +1890,7 @@
     stagedClearArmed = false;
     const clearBtn = $('stagedCommentsClearBtn');
     if (clearBtn) {
-      clearBtn.textContent = '清空';
+      clearBtn.textContent = t('common.clear');
       clearBtn.classList.remove('is-confirming');
     }
   }
@@ -1885,7 +1902,7 @@
     if (n <= 1) resetStagedClearConfirm();
     const btn = $('stagedCommentsBtn');
     btn.classList.toggle('is-hidden', n === 0);
-    btn.setAttribute('aria-label', `待发批注（${n} 条）`);
+    btn.setAttribute('aria-label', t('staged.count', { count: n }));
     $('stagedCommentsCount').textContent = String(n);
     $('stagedCommentsTitleCount').textContent = String(n);
     if (lastRenderedStagedCount !== null && n !== lastRenderedStagedCount && n > 0) {
@@ -1893,7 +1910,7 @@
       global.WSPrismMotion?.popBadge?.($('stagedCommentsTitleCount'));
     }
     lastRenderedStagedCount = n;
-    $('stagedCommentsSendText').textContent = n > 0 ? `合并发给 AI (${n})` : '合并发给 AI';
+    $('stagedCommentsSendText').textContent = n > 0 ? t('staged.sendCount', { count: n }) : t('staged.sendAll');
     $('stagedCommentsClearBtn').disabled = n === 0;
     $('stagedCommentsCopyBtn').disabled = n === 0;
     $('stagedCommentsSendBtn').disabled = n === 0 || state.stagedSending;
@@ -1903,7 +1920,7 @@
     if (n === 0) {
       const empty = document.createElement('p');
       empty.className = 'ws-staged-empty';
-      empty.textContent = '暂无待发批注，请在预览区划词或选表后点击「暂存为批注」。';
+      empty.textContent = t('staged.empty');
       list.appendChild(empty);
       return;
     }
@@ -1921,7 +1938,7 @@
       source.className = 'ws-staged-source';
       source.type = 'button';
       const location = item.locationLabel ? ` (${item.locationLabel})` : '';
-      source.textContent = `${item.file.relPath || item.file.name || '文档'}${location}`;
+      source.textContent = `${item.file.relPath || item.file.name || t('staged.document')}${location}`;
       source.title = source.textContent;
       source.disabled = !item.file.path;
       source.addEventListener('click', () => {
@@ -1934,7 +1951,7 @@
       remove.className = 'ws-staged-delete';
       remove.type = 'button';
       remove.textContent = '×';
-      remove.setAttribute('aria-label', '删除此条批注');
+      remove.setAttribute('aria-label', t('staged.remove'));
       remove.addEventListener('click', () => {
         state.stagedComments = state.stagedComments.filter((entry) => entry.id !== item.id);
         saveStagedComments();
@@ -1950,7 +1967,8 @@
       input.className = 'ws-staged-comment-input';
       input.rows = 2;
       input.value = item.comment;
-      input.setAttribute('aria-label', `第 ${index + 1} 条批注`);
+      input.placeholder = t('staged.defaultComment');
+      input.setAttribute('aria-label', t('staged.noteNumber', { index: index + 1 }));
       input.addEventListener('input', () => {
         item.comment = input.value;
         saveStagedComments();
@@ -1989,13 +2007,13 @@
     const q = state.pendingQuote;
     if (!q) return;
     if (state.stagedComments.length >= MAX_STAGED_COMMENTS) {
-      showToast(`最多暂存 ${MAX_STAGED_COMMENTS} 条批注，请先发送或清理后再添加`);
+      showToast(t('staged.limit', { limit: MAX_STAGED_COMMENTS }));
       return;
     }
-    const comment = $('quoteCommentInput').value.trim() || '请参考此引用片段';
+    const comment = $('quoteCommentInput').value.trim();
     const item = normalizeStagedItem({ ...q, comment });
     if (!item) {
-      showToast('请选择要引用的文档内容');
+      showToast(t('quote.selectContent'));
       return;
     }
     state.stagedComments.push(item);
@@ -2008,7 +2026,7 @@
     void btn.offsetWidth;
     btn.classList.add('is-pulse');
     btn.focus();
-    showToast(`已暂存第 ${state.stagedComments.length} 条批注（点击右上角「待发批注」查看或合并发送）`);
+    showToast(t('staged.added', { count: state.stagedComments.length }));
   });
 
   $('stagedCommentsBtn').addEventListener('click', () => {
@@ -2023,7 +2041,7 @@
     if (n > 1 && !stagedClearArmed) {
       stagedClearArmed = true;
       const clearBtn = $('stagedCommentsClearBtn');
-      clearBtn.textContent = '确认清空?';
+      clearBtn.textContent = t('staged.confirmClear');
       clearBtn.classList.add('is-confirming');
       stagedClearConfirmTimer = setTimeout(resetStagedClearConfirm, 3000);
       return;
@@ -2033,13 +2051,13 @@
     saveStagedComments();
     renderStagedCommentsUi();
     closeStagedPopover();
-    showToast('已清空待发批注');
+    showToast(t('staged.cleared'));
   });
 
   $('stagedCommentsCopyBtn').addEventListener('click', () => {
     if (!state.stagedComments.length) return;
     const message = formatStagedCommentsMessage(state.stagedComments, $('stagedCommentsNote').value);
-    return copyText(message, '已复制全部批注到剪贴板');
+    return copyText(message, t('staged.copied'));
   });
 
   $('stagedCommentsSendBtn').addEventListener('click', async (e) => {
@@ -2136,17 +2154,9 @@
     }
 
     const stage = $('previewStage');
-    stage.innerHTML = `
-      <div id="previewEmptyState" class="ws-empty-welcome">
-        <div class="ws-empty-hero" data-ws-icon="hero-workspace" data-size="52"></div>
-        <h3>Sidecar Studio 三合一工作台</h3>
-        <p>从左侧文件树或上方文档标签栏点击任意文件即可实时高保真预览：<br>Word (<code>.docx</code>) · Excel (<code>.xlsx/.xls/.csv</code>) · PPT (<code>.pptx</code>) · PDF · Markdown · 图片 · 视频 (<code>.mp4</code>) · 代码</p>
-        <div id="welcomeRecentDocs" class="ws-welcome-recents"></div>
-      </div>
-    `;
-    if (global.WSIcons?.hydrate) {
-      global.WSIcons.hydrate($('previewEmptyState'));
-    }
+    const welcome = previewEmptyTemplate.cloneNode(true);
+    stage.replaceChildren(welcome);
+    global.WSIcons?.hydrate?.(welcome);
     const rootItems = state.activeRoot ? state.dirCache.get(state.activeRoot) || [] : [];
     renderWelcomeRecents(rootItems);
   }
@@ -2231,7 +2241,7 @@
 
       renderProducedStrip();
       if (closedKeys.size > 0) {
-        showToast(`已关闭 ${closedKeys.size} 个标签页`, 1800);
+        showToast(t('tabs.closed', { count: closedKeys.size }), 1800);
       }
     } finally {
       closeAllInFlight = false;
@@ -2275,7 +2285,7 @@
         await openFilePreview(keepDoc, { skipDirtyCheck: true });
       }
       if (closedKeys.size > 0) {
-        showToast(`已关闭其他 ${closedKeys.size} 个标签页`, 1800);
+        showToast(t('tabs.closedOthers', { count: closedKeys.size }), 1800);
       }
     } finally {
       closeAllInFlight = false;
@@ -2322,7 +2332,7 @@
         await openFilePreview(anchorDoc, { skipDirtyCheck: true });
       }
       if (closedKeys.size > 0) {
-        showToast(`已关闭右侧 ${closedKeys.size} 个标签页`, 1800);
+        showToast(t('tabs.closedRight', { count: closedKeys.size }), 1800);
       }
     } finally {
       closeAllInFlight = false;
@@ -2353,9 +2363,10 @@
 
     listEl.innerHTML = '';
     if (!filtered.length) {
-      listEl.innerHTML = `<div class="ws-tabs-popover-empty">${
-        docs.length ? '没有匹配筛选条件的已打开标签' : '暂无已打开的标签'
-      }</div>`;
+      const empty = document.createElement('div');
+      empty.className = 'ws-tabs-popover-empty';
+      empty.textContent = docs.length ? t('tabs.noMatches') : t('tabs.noneOpen');
+      listEl.appendChild(empty);
       return;
     }
 
@@ -2388,8 +2399,8 @@
       const closeBtn = document.createElement('button');
       closeBtn.type = 'button';
       closeBtn.className = 'ws-tabs-popover-close';
-      closeBtn.title = `关闭 ${doc.name}`;
-      closeBtn.setAttribute('aria-label', `关闭 ${doc.name}`);
+      closeBtn.title = t('tabs.closeOne', { name: doc.name });
+      closeBtn.setAttribute('aria-label', t('tabs.closeOne', { name: doc.name }));
       closeBtn.innerHTML = closeSvg;
       closeBtn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -2499,8 +2510,8 @@
       pickerBtn.classList.toggle('is-hidden', !hasTabs);
       if (countEl) countEl.textContent = String(docs.length);
       pickerBtn.title = hasTabs
-        ? `速查全部 ${docs.length} 个已打开标签页`
-        : '搜索与快速切换已打开的标签页';
+        ? t('tabs.findCount', { count: docs.length })
+        : t('tabs.findTitle');
       if (!hasTabs) closeOpenTabsPopover();
     }
     if (isOpenTabsPopoverOpen()) {
@@ -2516,8 +2527,8 @@
       closeAllBtn.classList.toggle('is-hidden', !showCloseAll);
       closeAllBtn.disabled = !showCloseAll;
       closeAllBtn.title = hasTabs
-        ? `长按关闭当前 ${docs.length} 个已打开标签页`
-        : '长按关闭所有已打开的标签页';
+        ? t('tabs.holdCount', { count: docs.length })
+        : t('tabs.holdClose');
     }
     if (!showCloseAll) closeAllHoldCtrl?.cancel?.();
 
@@ -2526,9 +2537,10 @@
       const hasHiddenNonDocProduced =
         state.producedOnlyDocs &&
         state.producedDocs.some((d) => !d.isDoc && !isPathDismissed(d));
-      listEl.innerHTML = `<span class="ws-produced-empty">${
-        hasHiddenNonDocProduced ? '当前无文档标签（可点右侧查看全部文件）' : '暂无打开的文档'
-      }</span>`;
+      const empty = document.createElement('span');
+      empty.className = 'ws-produced-empty';
+      empty.textContent = hasHiddenNonDocProduced ? t('tabs.docsHidden') : t('tabs.empty');
+      listEl.appendChild(empty);
       return;
     }
 
@@ -2545,7 +2557,7 @@
       tab.setAttribute('aria-selected', isActive ? 'true' : 'false');
       tab.tabIndex = 0;
       tab.className = `ws-doc-pill ${isActive ? 'is-active' : ''} ${isUnseen ? 'is-new' : ''}`;
-      tab.title = `${doc.relPath || doc.path} (${doc.sourceTool || '打开的文档'})`;
+      tab.title = `${doc.relPath || doc.path} (${doc.sourceTool || t('tabs.openDocs')})`;
 
       const ic = document.createElement('span');
       ic.className = 'ws-pill-icon';
@@ -2558,8 +2570,8 @@
       const closeBtn = document.createElement('button');
       closeBtn.type = 'button';
       closeBtn.className = 'ws-tab-close';
-      closeBtn.title = `关闭 ${doc.name}`;
-      closeBtn.setAttribute('aria-label', `关闭 ${doc.name}`);
+      closeBtn.title = t('tabs.closeOne', { name: doc.name });
+      closeBtn.setAttribute('aria-label', t('tabs.closeOne', { name: doc.name }));
       closeBtn.innerHTML = closeSvg;
       closeBtn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -2599,7 +2611,7 @@
 
   $('producedFilterBtn').addEventListener('click', () => {
     state.producedOnlyDocs = !state.producedOnlyDocs;
-    $('producedFilterBtn').textContent = state.producedOnlyDocs ? '仅看文档' : '全部文件';
+    $('producedFilterBtn').textContent = state.producedOnlyDocs ? t('tabs.docsOnly') : t('tabs.allFiles');
     $('producedFilterBtn').classList.toggle('is-active', !state.producedOnlyDocs);
     renderProducedStrip();
   });
@@ -2636,9 +2648,9 @@
     tapThreshold: 240,
     hintDuration: 1400,
     doneDuration: 720,
-    hintText: '长按以关闭全部',
+    hintText: t('hold.hint'),
     doneText: '',
-    doneAriaLabel: '已关闭全部标签页',
+    doneAriaLabel: t('hold.done'),
     async onBeforeConfirm() {
       if (state.activeController?.isDirty?.()) return await confirmDiscardIfDirty();
       return true;
@@ -2741,7 +2753,7 @@
             size: data.size,
             version: data.version || state.activeFile.version || '',
           };
-          showToast('检测到文件在外部有更新（当前有未保存修改，可手动保存或刷新）', 3200);
+          showToast(t('preview.externalChange'), 3200);
           return;
         }
         state.activeFile = {
@@ -2751,7 +2763,7 @@
           version: data.version || '',
         };
         await openFilePreview(state.activeFile, { preserveState: true, skipDirtyCheck: true });
-        showToast(`已自动刷新：${state.activeFile.name}`);
+        showToast(t('preview.autoRefreshed', { name: state.activeFile.name }));
       }
     } catch {} finally {
       state.statPollInFlight = false;
@@ -2850,7 +2862,7 @@
     await pollProducedDocs();
     if (state.activeFile) await openFilePreview(state.activeFile, { preserveState: true });
     if (state.mode === 'trajectory') await trajectoryCtrl.refresh({ force: true });
-    showToast('已刷新工作台');
+    showToast(t('nav.refreshed'));
   });
 
   // ---------- Update Center ----------
@@ -2866,7 +2878,7 @@
   ]);
 
   function parseApiErrorMessage(err) {
-    const raw = String(err?.message || err || '请求失败');
+    const raw = String(err?.message || err || t('common.requestFailed'));
     try {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed.error === 'string' && parsed.error) {
@@ -2874,6 +2886,20 @@
       }
     } catch {}
     return raw;
+  }
+
+  function updateProgressText(job, installMode) {
+    switch (job.state) {
+      case 'checking': return t('update.progress.idle');
+      case 'downloading': return installMode === 'git' ? t('update.progress.fetchingGit') : t('update.progress.downloading');
+      case 'verifying': return t('update.progress.verifying');
+      case 'extracting': return t('update.progress.extracting');
+      case 'backing-up': return t('update.progress.backingUp');
+      case 'applying': return installMode === 'git' ? t('update.progress.applyingGit') : t('update.progress.applying');
+      case 'verifying-install': return t('update.progress.verifyingInstall');
+      case 'restarting': return t('update.progress.restartingJob');
+      default: return t('update.updating');
+    }
   }
 
   function isUpdateJobBusy() {
@@ -2893,12 +2919,12 @@
 
   function renderMarkdownSafe(mdText) {
     const raw = String(mdText || '').trim();
-    if (!raw) return '<p>暂无更新说明。</p>';
+    if (!raw) return `<p>${escapeHtml(t('update.noNotes'))}</p>`;
     let html = '';
     if (global.marked?.parse) {
       html = global.marked.parse(raw, { gfm: true, breaks: true });
     } else {
-      html = `<pre>${raw.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}</pre>`;
+      html = `<pre>${escapeHtml(raw)}</pre>`;
     }
     if (global.DOMPurify?.sanitize) {
       html = global.DOMPurify.sanitize(html, {
@@ -2930,7 +2956,7 @@
   function formatCheckTime(ts) {
     if (!ts) return '';
     try {
-      return new Date(ts).toLocaleString([], {
+      return new Date(ts).toLocaleString(global.WSI18n?.getLocale(), {
         month: '2-digit',
         day: '2-digit',
         hour: '2-digit',
@@ -2969,24 +2995,24 @@
       healthOverride && healthOverride.success !== false ? healthOverride : state.healthSnapshot;
     const st = state.updateStatus;
     const rawVersion = String(health?.version || st?.currentVersion || '').trim();
-    const versionText = rawVersion ? `v${rawVersion.replace(/^v/i, '')}` : '未知';
+    const versionText = rawVersion ? `v${rawVersion.replace(/^v/i, '')}` : t('common.unknown');
 
     const installModeRaw = health?.installMode || st?.installMode || '';
     const installModeText =
       installModeRaw === 'git'
-        ? 'Git 源码版 (git)'
+        ? t('feedback.installGit')
         : installModeRaw === 'offline-zip' || installModeRaw === 'offline'
-          ? '离线安装包 (offline-zip)'
-          : '未知';
+          ? t('feedback.installOffline')
+          : t('common.unknown');
 
     const osText =
       health?.platform && health?.arch
         ? `${health.platform} ${health.osRelease || ''} (${health.arch})`.replace(/\s+/g, ' ').trim()
-        : '未知';
-    const nodeVersionText = health?.nodeVersion || '未知';
+        : t('common.unknown');
+    const nodeVersionText = health?.nodeVersion || t('common.unknown');
 
     const caps = health?.converters || state.capabilities || {};
-    const converterLabel = (val) => (val ? '已检测' : '未检测');
+    const converterLabel = (val) => (val ? t('feedback.detected') : t('feedback.notDetected'));
     const converterText = `Word COM ${converterLabel(caps.word)} / PowerPoint COM ${converterLabel(caps.powerpoint)} / LibreOffice ${converterLabel(caps.libreoffice)}`;
 
     const backendMissing = Array.isArray(health?.missingVendorAssets)
@@ -3000,18 +3026,25 @@
     const missingRoutes = Array.from(new Set([...backendMissing, ...frontendMissing]));
     const vendorText =
       health?.vendorReady === false || state.backendVendorReady === false || missingRoutes.length > 0
-        ? `异常（缺失 ${missingRoutes.length} 项：${missingRoutes.slice(0, 8).join(', ')}${missingRoutes.length > 8 ? ' ...' : ''}）`
-        : '全部就绪';
+        ? t('feedback.vendorMissing', { count: missingRoutes.length, routes: missingRoutes.slice(0, 8).join(', '), extra: missingRoutes.length > 8 ? ' ...' : '' })
+        : t('feedback.vendorReady');
 
     const docEl = document.documentElement;
     const skin = state.appearance?.skin || docEl?.dataset.skin || 'default';
     const resolvedVariant = docEl?.dataset.prismResolved || state.appearance?.prismVariant || 'auto';
     const effectiveTheme = docEl?.dataset.theme || state.hostTheme || 'dark';
     const motion = state.appearance?.motion || docEl?.dataset.motion || 'full';
-    const themeText =
-      skin === 'prism'
-        ? `prism (${resolvedVariant}) · ${effectiveTheme} · motion:${motion}`
-        : `default · ${effectiveTheme} · motion:${motion}`;
+    const paletteLabels = {
+      'obsidian-dark': t('appearance.obsidian'),
+      'warm-charcoal': t('appearance.charcoal'),
+      'daylight-crystal': t('appearance.daylight'),
+      'warm-alabaster': t('appearance.alabaster'),
+    };
+    const themeText = t('feedback.appearance', {
+      skin: skin === 'prism' ? t('appearance.prism') + ' (' + paletteLabels[resolvedVariant] + ')' : t('appearance.default'),
+      theme: effectiveTheme === 'light' ? t('appearance.light') : t('appearance.dark'),
+      motion: motion === 'reduced' ? t('appearance.motionReduced') : t('appearance.motionFull'),
+    });
 
     const rawExt = String(state.activeFile?.ext || '').trim();
     const safeExt = /^\.[a-z0-9]{1,12}$/i.test(rawExt) ? rawExt.toLowerCase() : '';
@@ -3020,27 +3053,47 @@
     const safeExtCategory =
       safeExt && safeCat && safeExt.slice(1) !== safeCat
         ? `${safeExt} (${safeCat})`
-        : safeExt || safeCat || '无';
-    const viewText = `${state.mode || 'workbench'} · 活跃文档格式: ${safeExtCategory}`;
+        : safeExt || safeCat || t('common.none');
+    const viewText = t('feedback.currentView', { mode: state.mode === 'trajectory' ? t('nav.trajectory') : t('nav.workbench'), format: safeExtCategory });
 
     const rootsCount = Array.isArray(health?.roots) ? health.roots.length : state.roots.length;
     const hostLocked = typeof health?.hostLockedRoots === 'boolean' ? health.hostLockedRoots : false;
-    const bridgeText = global.sidecar?.getWorkspaceUris ? '已连接' : '独立浏览器模式';
+    const bridgeText = global.sidecar?.getWorkspaceUris ? t('feedback.bridgeConnected') : t('feedback.standalone');
     const viewportText = `${global.innerWidth}x${global.innerHeight} · DPR ${global.devicePixelRatio || 1}`;
 
     return [
-      `- Sidecar Studio 版本: ${versionText}`,
-      `- 安装方式: ${installModeText}`,
-      `- 操作系统: ${osText}`,
-      `- Node.js 版本: ${nodeVersionText}`,
-      `- 本地转换引擎: ${converterText}`,
-      `- 离线前端依赖: ${vendorText}`,
-      `- 外观主题: ${themeText}`,
-      `- 当前视图: ${viewText}`,
-      `- 工作区挂载数: ${rootsCount} (宿主锁定: ${hostLocked ? '是' : '否'})`,
-      `- 宿主桥接: ${bridgeText}`,
-      `- 面板视口: ${viewportText}`,
+      t('feedback.version', { version: versionText }),
+      t('feedback.installMode', { mode: installModeText }),
+      t('feedback.os', { os: osText }),
+      t('feedback.nodeVersion', { version: nodeVersionText }),
+      t('feedback.converters', { converters: converterText }),
+      t('feedback.vendors', { dependencies: vendorText }),
+      t('feedback.theme', { theme: themeText }),
+      t('feedback.view', { view: viewText }),
+      t('feedback.workspaceRoots', { count: rootsCount, locked: hostLocked ? t('common.yes') : t('common.no') }),
+      t('feedback.bridge', { bridge: bridgeText }),
+      t('feedback.viewport', { size: viewportText }),
     ].join('\n');
+  }
+
+  const CJK_TEXT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}]/u;
+
+  function formatGitBlockedReason(gitInfo) {
+    if (gitInfo.dirty) return t('update.gitBlockedDirty');
+    if (gitInfo.branch && gitInfo.branch !== 'main') {
+      return t('update.gitBlockedBranch', { branch: gitInfo.branch });
+    }
+    const reason = gitInfo.blockReason;
+    if (reason && (global.WSI18n?.getLocale() !== 'en' || !CJK_TEXT.test(reason))) return reason;
+    return t('update.gitBlockedUnknown');
+  }
+
+  function formatFailedUpdateAlert(job) {
+    const english = global.WSI18n?.getLocale() === 'en';
+    if (job.message && (!english || !CJK_TEXT.test(job.message))) return job.message;
+    const message = job.rolledBack ? t('update.jobFailedRolledBack') : t('update.jobFailed');
+    const detail = job.error?.trim();
+    return detail && (!english || !CJK_TEXT.test(detail)) ? `${message}: ${detail}` : message;
   }
 
   function renderUpdateCenterUi() {
@@ -3053,56 +3106,56 @@
       btn.classList.toggle('has-update', hasUpdate);
       dot.classList.toggle('is-hidden', !hasUnseen);
       btn.title = hasUpdate
-        ? `发现新版本 v${st.latest?.version}（点击查看并更新）`
+        ? t('update.newVersionTitle', { version: st.latest?.version })
         : st?.currentVersion
-          ? `Sidecar Studio v${st.currentVersion} · 更新与反馈`
-          : '检查 Sidecar Studio 更新与问题反馈';
+          ? t('update.currentVersionTitle', { version: st.currentVersion })
+          : t('update.openTitle');
     }
 
     if (!st || !state.updateModalOpen) return;
 
     $('updateCurrentBadge').textContent = `v${st.currentVersion || '—'}`;
-    $('updateInstallModeBadge').textContent = st.installMode === 'git' ? 'Git 源码版' : '离线安装包';
+    $('updateInstallModeBadge').textContent = st.installMode === 'git' ? t('update.installGit') : t('update.installOffline');
 
     const statusPill = $('updateStatusPill');
     statusPill.classList.remove('is-available', 'is-latest', 'is-error');
     const versionRow = $('updateVersionRow');
 
     if (state.updateCheckingNow) {
-      statusPill.textContent = '检查中...';
-      versionRow.textContent = `当前版本 v${st.currentVersion}`;
+      statusPill.textContent = t('update.checking');
+      versionRow.textContent = t('update.currentVersion', { version: st.currentVersion });
     } else if (st.updateAvailable && st.latest) {
-      statusPill.textContent = '有新版本';
+      statusPill.textContent = t('update.available');
       statusPill.classList.add('is-available');
       versionRow.textContent = `v${st.currentVersion} → v${st.latest.version}`;
     } else if (st.lastError && !st.latest) {
-      statusPill.textContent = '检查失败';
+      statusPill.textContent = t('update.checkFailed');
       statusPill.classList.add('is-error');
-      versionRow.textContent = `当前版本 v${st.currentVersion}`;
+      versionRow.textContent = t('update.currentVersion', { version: st.currentVersion });
     } else if (st.latest) {
-      statusPill.textContent = '已是最新';
+      statusPill.textContent = t('update.upToDate');
       statusPill.classList.add('is-latest');
-      versionRow.textContent = `当前已是最新版 v${st.currentVersion}`;
+      versionRow.textContent = t('update.latestVersion', { version: st.currentVersion });
     } else {
-      statusPill.textContent = '未检查';
-      versionRow.textContent = `当前版本 v${st.currentVersion}`;
+      statusPill.textContent = t('update.unchecked');
+      versionRow.textContent = t('update.currentVersion', { version: st.currentVersion });
     }
 
     const metaEl = $('updateReleaseMeta');
     const metaParts = [];
     if (st.latest?.publishedAt) {
-      metaParts.push(`发布于 ${formatCheckTime(Date.parse(st.latest.publishedAt))}`);
+      metaParts.push(t('update.publishedAt', { date: formatCheckTime(Date.parse(st.latest.publishedAt)) }));
     }
     if (st.latest?.assetSize) {
-      metaParts.push(`离线包 ${formatAssetSize(st.latest.assetSize)}`);
+      metaParts.push(t('update.packageSize', { size: formatAssetSize(st.latest.assetSize) }));
     }
     if (st.latest?.sha256) {
-      metaParts.push(`SHA-256 已就绪`);
+      metaParts.push(t('update.hashReady'));
     } else if (st.latest) {
-      metaParts.push(`无 SHA-256 摘要`);
+      metaParts.push(t('update.hashMissing'));
     }
     if (st.lastCheckAt) {
-      metaParts.push(`上次检查 ${formatCheckTime(st.lastCheckAt)}`);
+      metaParts.push(t('update.lastCheck', { date: formatCheckTime(st.lastCheckAt) }));
     }
     metaEl.textContent = metaParts.join(' · ');
     metaEl.classList.toggle('is-hidden', metaParts.length === 0);
@@ -3111,14 +3164,14 @@
     alertEl.classList.remove('is-warn', 'is-danger', 'is-hidden');
     let alertText = '';
     let alertKind = '';
-    if (st.job?.state === 'failed' && st.job.message) {
-      alertText = st.job.message;
+    if (st.job?.state === 'failed') {
+      alertText = formatFailedUpdateAlert(st.job);
       alertKind = 'is-danger';
     } else if (st.installMode === 'git' && st.gitInfo && !st.gitInfo.canAutoUpdate) {
-      alertText = st.gitInfo.blockReason;
+      alertText = formatGitBlockedReason(st.gitInfo);
       alertKind = 'is-warn';
     } else if (st.lastError && !state.updateCheckingNow) {
-      alertText = `最近检查异常：${st.lastError}`;
+      alertText = t('update.lastError', { error: st.lastError });
       alertKind = 'is-danger';
     }
     if (alertText) {
@@ -3146,9 +3199,9 @@
       changelogEl.innerHTML = renderMarkdownSafe(st.latest.changelog);
       hardenRenderedLinks(changelogEl);
     } else if (st.latest) {
-      changelogEl.innerHTML = `<p>最新版本 <code>${st.latest.tagName || st.latest.version}</code> 已发布，暂无详细更新说明。</p>`;
+      changelogEl.textContent = t('update.releaseNoNotes', { version: st.latest.tagName || st.latest.version });
     } else {
-      changelogEl.textContent = '点击下方「检查更新」即可获取 GitHub Releases 最新版本信息。';
+      changelogEl.textContent = t('update.fetchHint');
     }
 
     const job = st.job;
@@ -3158,7 +3211,7 @@
     );
     progressBox.classList.toggle('is-hidden', !showProgress);
     if (showProgress && job) {
-      $('updateProgressLabel').textContent = job.message || '正在更新...';
+      $('updateProgressLabel').textContent = updateProgressText(job, st.installMode);
       $('updateProgressDetail').textContent = `${Math.min(100, Math.max(0, job.progress || 0))}%`;
       $('updateProgressFill').style.width = `${Math.min(100, Math.max(4, job.progress || 0))}%`;
     }
@@ -3173,7 +3226,7 @@
     const busy = isUpdateJobBusy() || state.updateCheckingNow;
     $('updateModalClose').disabled = isUpdateJobBusy();
     $('updateCheckNowBtn').disabled = busy;
-    $('updateCheckNowBtn').textContent = state.updateCheckingNow ? '检查中...' : '检查更新';
+    $('updateCheckNowBtn').textContent = state.updateCheckingNow ? t('update.checking') : t('update.check');
 
     const canDismiss = Boolean(
       st.updateAvailable && st.latest?.version && st.dismissedVersion !== st.latest.version && !busy
@@ -3186,11 +3239,11 @@
     const gitBlocked = st.installMode === 'git' && st.gitInfo && !st.gitInfo.canAutoUpdate;
     applyBtn.disabled = busy || gitBlocked;
     if (isUpdateJobBusy()) {
-      applyBtn.textContent = '更新中...';
+      applyBtn.textContent = t('update.busy');
     } else if (Date.now() < state.updateDirtyConfirmUntil) {
-      applyBtn.textContent = '仍有未保存修改，确认更新?';
+      applyBtn.textContent = t('update.confirmDirty');
     } else {
-      applyBtn.textContent = st.installMode === 'git' ? '拉取并更新' : '立即更新';
+      applyBtn.textContent = st.installMode === 'git' ? t('update.pull') : t('update.apply');
     }
   }
 
@@ -3226,7 +3279,7 @@
     if (state.updateReconnectTimer) return;
 
     const startedAt = Date.now();
-    $('updateProgressLabel').textContent = '正在等待 Sidecar Studio 重启并重新连接...';
+    $('updateProgressLabel').textContent = t('update.restarting');
     $('updateProgressDetail').textContent = '99%';
     $('updateProgressFill').style.width = '99%';
     $('updateReconnectRow').classList.add('is-hidden');
@@ -3241,7 +3294,7 @@
           const versionMatched = Boolean(targetVersion && health?.version === targetVersion);
           if (bootChanged || versionMatched) {
             stopUpdatePolling();
-            $('updateProgressLabel').textContent = '重启完成，正在刷新工作台...';
+            $('updateProgressLabel').textContent = t('update.restarted');
             $('updateProgressFill').style.width = '100%';
             global.location.reload();
             return;
@@ -3253,7 +3306,7 @@
         clearInterval(state.updateReconnectTimer);
         state.updateReconnectTimer = null;
         $('updateProgressLabel').textContent =
-          '更新已写入磁盘，等待自动重连超时。请点击「重新连接」或关闭后重新打开 Sidecar Studio 面板。';
+          t('update.reconnectTimeout');
         $('updateReconnectRow').classList.remove('is-hidden');
         renderUpdateCenterUi();
       }
@@ -3323,14 +3376,14 @@
       if (data?.success) {
         state.updateStatus = data;
         if (data.updateAvailable && data.latest?.version) {
-          showToast(`发现新版本 v${data.latest.version}`);
+          showToast(t('update.newVersion', { version: data.latest.version }));
         } else {
-          showToast(`当前已是最新版本 v${data.currentVersion}`);
+          showToast(t('update.alreadyLatest', { version: data.currentVersion }));
         }
       }
     } catch (err) {
       const msg = parseApiErrorMessage(err);
-      showToast(`检查更新失败: ${msg}`, 3200);
+      showToast(t('update.checkError', { error: msg }), 3200);
       await refreshUpdateStatus();
     } finally {
       state.updateCheckingNow = false;
@@ -3354,7 +3407,7 @@
         resetUpdateDirtyConfirm();
         renderUpdateCenterUi();
       }, 4100);
-      showToast('当前文档有未保存修改，请在 4 秒内再次点击确认更新', 3200);
+      showToast(t('update.dirty'), 3200);
       renderUpdateCenterUi();
       return;
     }
@@ -3373,7 +3426,7 @@
       }
       startUpdateJobPolling(targetVersion);
     } catch (err) {
-      showToast(`启动更新失败: ${parseApiErrorMessage(err)}`, 3400);
+      showToast(t('update.startError', { error: parseApiErrorMessage(err) }), 3400);
       await refreshUpdateStatus();
     }
   });
@@ -3386,7 +3439,7 @@
       if (data?.success) {
         state.updateStatus = data;
         renderUpdateCenterUi();
-        showToast(`已忽略 v${v} 提醒（仍可在更新面板中手动更新）`);
+        showToast(t('update.skipped', { version: v }));
       }
     } catch (err) {
       showToast(parseApiErrorMessage(err));
@@ -3398,7 +3451,7 @@
       const data = await postJson('/api/update/prefs', { autoCheck: Boolean(e.target.checked) });
       if (data?.success) {
         state.updateStatus = data;
-        showToast(e.target.checked ? '已开启自动静默检查更新' : '已关闭自动检查更新');
+        showToast(e.target.checked ? t('update.autoEnabled') : t('update.autoDisabled'));
       }
     } catch (err) {
       showToast(parseApiErrorMessage(err));
@@ -3413,7 +3466,7 @@
       if (data?.success) {
         state.updateStatus = data;
         renderUpdateCenterUi();
-        showToast(val ? '已保存自定义 HTTPS 镜像前缀' : '已清除自定义镜像，恢复官方直连');
+        showToast(val ? t('update.mirrorSaved') : t('update.mirrorCleared'));
       }
     } catch (err) {
       showToast(parseApiErrorMessage(err), 3200);
@@ -3421,14 +3474,14 @@
   });
 
   $('updateCopyCmdBtn').addEventListener('click', () => {
-    copyText(buildManualUpdateCommand(state.updateStatus), '已复制终端更新命令');
+    copyText(buildManualUpdateCommand(state.updateStatus), t('update.commandCopied'));
   });
 
   $('updateCopyUrlBtn').addEventListener('click', () => {
     const url =
       state.updateStatus?.latest?.releaseUrl ||
       `https://github.com/${getSafeRepoSlug()}/releases/latest`;
-    copyText(url, '已复制 GitHub Release 链接');
+    copyText(url, t('update.releaseCopied'));
   });
 
   $('feedbackCopyDiagBtn')?.addEventListener('click', async () => {
@@ -3444,19 +3497,19 @@
     } catch {}
     await copyText(
       buildDiagnosticSummary(freshHealth),
-      '已复制脱敏环境诊断信息，可直接粘贴到 GitHub Issue'
+      t('feedback.diagnosticsCopied')
     );
   });
 
   $('feedbackCopyUrlBtn')?.addEventListener('click', () => {
-    copyText(buildIssueUrl('bug_report.yml'), '已复制 GitHub Bug 反馈链接');
+    copyText(buildIssueUrl('bug_report.yml'), t('feedback.urlCopied'));
   });
 
   $('updateAskAiBtn').addEventListener('click', async () => {
     const v = state.updateStatus?.latest?.version;
     const msg = v
-      ? `请帮我检查并更新 Sidecar Studio 插件到最新版本 v${v}。`
-      : '请帮我检查并更新 Sidecar Studio 插件到最新版本。';
+      ? t('update.askVersion', { version: v })
+      : t('update.askLatest');
     closeUpdateModal();
     await sendToAgent(msg);
   });
@@ -3469,7 +3522,7 @@
         return;
       }
     } catch {}
-    showToast('Sidecar Studio 尚未就绪，请稍候再试或重新打开面板');
+    showToast(t('nav.notReady'));
   });
 
   function parseDeepLinkFileParam(rawParam) {
@@ -3501,25 +3554,6 @@
     const name = clean.split(/[\\/]/).filter(Boolean).pop() || clean;
     const extMatch = /\.[^.]+$/.exec(name);
     const ext = extMatch ? extMatch[0].toLowerCase() : '';
-    const catMap = {
-      '.docx': 'docx',
-      '.xlsx': 'xlsx',
-      '.xls': 'xlsx',
-      '.csv': 'xlsx',
-      '.pptx': 'pptx',
-      '.pdf': 'pdf',
-      '.mp4': 'video',
-      '.md': 'markdown',
-      '.markdown': 'markdown',
-      '.png': 'image',
-      '.jpg': 'image',
-      '.jpeg': 'image',
-      '.webp': 'image',
-      '.svg': 'image',
-      '.gif': 'image',
-      '.bmp': 'image',
-      '.ico': 'image',
-    };
 
     let relPath = name;
     if (state.activeRoot) {
@@ -3538,7 +3572,7 @@
       path: clean,
       relPath,
       ext,
-      category: catMap[ext] || 'code',
+      category: classifyClientExt(ext, 'code'),
       uri: hadFileScheme ? String(rawParam).trim() : '',
     };
   }
@@ -3588,7 +3622,7 @@
 
     const initialUpdateStatus = await refreshUpdateStatus();
     if (initialUpdateStatus?.justUpdated && initialUpdateStatus.lastUpdate?.toVersion) {
-      showToast(`✅ Sidecar Studio 已更新至 v${initialUpdateStatus.lastUpdate.toVersion}`, 3800);
+      showToast(t('update.installed', { version: initialUpdateStatus.lastUpdate.toVersion }), 3800);
       postJson('/api/update/ack-updated', {}).catch(() => {});
     }
     if (initialUpdateStatus?.autoCheck !== false) {

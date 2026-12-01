@@ -10,11 +10,13 @@ Google Antigravity global Aux Pane plugin (`main` branch · `github.com/burnerou
   - Respect strict CSP in `sidecars/studio/public/index.html` and attachment/sandbox headers on `/api/file/raw` & `/api/doc/cache-pdf`.
   - Never commit local OS usernames, absolute machine user paths, or personal raw emails.
 - **Sandboxed Iframe Caveat**: Sidecar Studio runs inside a sandboxed Antigravity iframe where `window.confirm()` / `window.alert()` may be silently blocked—always use inline UI confirmations instead.
+- **Working Rules**:
+  - 写新函数、新规则前，先搜项目里有没有现成的（如后端 `lib/`、前端 `public/shared.js`）。
+  - 提交被文件大小钩子（`> 5,000 token / 20 KB`）拒了，照报错按功能拆文件再提交。
 
 ## Core Entry Points
-- **Backend & Self-Tests**: `sidecars/studio/server.mjs`, `sidecars/studio/lib/{security,static-registry,workspace,office-converter,transcript,updater}.mjs`
-- **Frontend Shell**: `sidecars/studio/public/{index.html,styles.css,app.js,trajectory-view.js,icons.js}`
-- **Previewers**: `sidecars/studio/public/previewers/{docx,xlsx,pptx,pdf,image,text}-viewer.js`
+- **Backend & Self-Tests**: `sidecars/studio/server.mjs` + `sidecars/studio/lib/*.mjs`
+- **Frontend & Previewers**: `sidecars/studio/public/` + `sidecars/studio/public/previewers/`（公共前端工具见 `shared.js`）
 - **Plugin Rules Separation**: Keep maintainer instructions in this root `AGENTS.md` (not packaged into offline release zips); `rules/AGENTS.md` is injected globally into end users' workspaces when the plugin is enabled.
 
 ## Verification & Release

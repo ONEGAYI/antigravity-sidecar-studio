@@ -2,7 +2,6 @@
   'use strict';
 
   const SQUIRCLE_ICONS = new Set([
-    'nav-produced',
     'hero-workspace',
     'dir',
     'dir-open',
@@ -22,10 +21,6 @@
 
   const SPRITE_MARKUP = `
     <defs>
-      <linearGradient id="wsg-amber" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#FFD166"/>
-        <stop offset="100%" stop-color="#F57C00"/>
-      </linearGradient>
       <linearGradient id="wsg-hero" x1="0" y1="0" x2="1" y2="1">
         <stop offset="0%" stop-color="#38BDF8"/>
         <stop offset="52%" stop-color="#3B82F6"/>
@@ -111,13 +106,6 @@
       <circle cx="12" cy="12" r="9.2" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.65"/>
       <polygon points="15.7,8.3 13.4,13.4 8.3,15.7 10.6,10.6" fill="currentColor"/>
       <circle cx="12" cy="12" r="1.15" fill="var(--ws-bg, #0f1117)"/>
-    </symbol>
-
-    <symbol id="wsi-nav-produced" viewBox="0 0 24 24">
-      <rect x="1.5" y="1.5" width="21" height="21" rx="5.5" fill="url(#wsg-amber)"/>
-      <rect x="1.5" y="1.5" width="21" height="21" rx="5.5" fill="none" stroke="rgba(255,255,255,0.34)" stroke-width="0.75"/>
-      <path d="M12 5.4l1.45 4.1 4.1 1.45-4.1 1.45L12 16.5l-1.45-4.1-4.1-1.45 4.1-1.45z" fill="#FFFFFF"/>
-      <circle cx="17.2" cy="6.9" r="1.05" fill="#FFFBEB"/>
     </symbol>
 
     <symbol id="wsi-hero-workspace" viewBox="0 0 24 24">
@@ -286,10 +274,6 @@
       <circle cx="4.6" cy="17.5" r="1.2" fill="currentColor"/>
     </symbol>
 
-    <symbol id="wsi-ui-bolt" viewBox="0 0 24 24">
-      <path d="M13.2 2.8L5.6 13.2h5.8l-1.1 8 8.1-10.7h-5.8z" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
-    </symbol>
-
     <symbol id="wsi-ui-warn" viewBox="0 0 24 24">
       <path d="M10.4 4.3a1.85 1.85 0 0 1 3.2 0l7.4 12.8a1.85 1.85 0 0 1-1.6 2.78H4.6a1.85 1.85 0 0 1-1.6-2.78z" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/>
       <line x1="12" y1="9.2" x2="12" y2="13.8" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"/>
@@ -397,13 +381,14 @@
     if (item.isDir) return expanded ? 'dir-open' : 'dir';
     const ext = String(item.ext || '').toLowerCase();
     const cat = String(item.category || '').toLowerCase();
-    if (cat === 'docx' || ext === '.docx' || ext === '.doc') return 'docx';
-    if (cat === 'xlsx' || ext === '.xlsx' || ext === '.xls' || ext === '.csv') return 'xlsx';
-    if (cat === 'pptx' || ext === '.pptx' || ext === '.ppt') return 'pptx';
-    if (cat === 'pdf' || ext === '.pdf') return 'pdf';
-    if (cat === 'markdown' || ext === '.md' || ext === '.mdx' || ext === '.markdown') return 'markdown';
-    if (cat === 'image') return 'image';
-    if (cat === 'video' || ext === '.mp4') return 'video';
+    const mapped = (cat && cat !== 'other' ? cat : '') || global.WSShared?.classifyClientExt?.(ext, '') || '';
+    if (mapped === 'docx' || ext === '.doc') return 'docx';
+    if (mapped === 'xlsx') return 'xlsx';
+    if (mapped === 'pptx' || ext === '.ppt') return 'pptx';
+    if (mapped === 'pdf') return 'pdf';
+    if (mapped === 'markdown') return 'markdown';
+    if (mapped === 'image') return 'image';
+    if (mapped === 'video') return 'video';
     if (ext === '.py') return 'code-py';
     if (ext === '.html' || ext === '.htm') return 'code-html';
     if (ext === '.json' || ext === '.jsonl' || ext === '.yaml' || ext === '.yml' || ext === '.toml') {

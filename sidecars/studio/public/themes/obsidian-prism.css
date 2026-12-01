@@ -695,17 +695,17 @@
   color: var(--prism-link);
 }
 
-:root[data-skin="prism"] :is(.ws-md-body pre, .ws-reader-paper pre, .ws-code-wrap pre, .ws-quote-excerpt, .ws-staged-excerpt) {
+:root[data-skin="prism"] :is(.ws-md-body pre, .ws-reader-paper pre, .ws-quote-excerpt, .ws-staged-excerpt) {
   background: var(--prism-code-bg);
   border: 1px solid var(--ws-border-strong);
   box-shadow: var(--prism-top-edge);
 }
 
-:root[data-skin="prism"] :is(.ws-md-body, .ws-reader-paper, .ws-code-wrap) pre > code.hljs {
+:root[data-skin="prism"] :is(.ws-md-body, .ws-reader-paper) pre > code.hljs {
   background: transparent;
 }
 
-:root[data-skin="prism"] :is(.ws-code-wrap, .ws-code-table) {
+:root[data-skin="prism"] .ws-code-table {
   background: var(--prism-code-bg);
   box-shadow: var(--prism-top-edge);
 }
@@ -1136,6 +1136,10 @@
   top: 11px;
   right: 11px;
   box-shadow: 0 0 0 2px var(--ws-surface);
+}
+
+:root[data-skin="prism"] .ws-appearance-language-grid .ws-appearance-option {
+  gap: 6px;
 }
 
 :root[data-skin="prism"] :is(.ws-appearance-option, .ws-appearance-palette)[aria-pressed="true"] .ws-appearance-check {

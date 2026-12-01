@@ -1,43 +1,14 @@
 (function (global) {
   'use strict';
 
-  function apiFetch(url, options) {
-    const f = global.sidecar && typeof global.sidecar.fetch === 'function'
-      ? global.sidecar.fetch.bind(global.sidecar)
-      : global.fetch.bind(global);
-    return f(url, options);
-  }
+  const t = (key, params, fallback = key) => global.WSI18n?.t(key, params) ?? fallback;
 
-  async function createHttpError(resp, prefix) {
-    let detail = '';
-    let payload = null;
-    try {
-      const raw = (await resp.text()).trim();
-      if (raw.startsWith('{')) {
-        payload = JSON.parse(raw);
-        if (typeof payload?.error === 'string' && payload.error.trim()) {
-          detail = payload.error.trim();
-        }
-      } else if (raw && raw.length <= 300) {
-        detail = raw;
-      }
-    } catch {}
-    const err = new Error(
-      detail ? `${prefix}: HTTP ${resp.status} (${detail})` : `${prefix}: HTTP ${resp.status}`
-    );
-    err.status = resp.status;
-    if (payload?.code) err.code = payload.code;
-    if (typeof payload?.canRequestExternalPreview === 'boolean') {
-      err.canRequestExternalPreview = payload.canRequestExternalPreview;
-    }
-    if (detail) err.serverError = detail;
-    return err;
-  }
+  const { apiFetch, createHttpError, escapeHtml } = global.WSShared;
 
   function getPdfJs() {
     const lib = global.pdfjsLib;
     if (!lib) {
-      const err = new Error('离线 PDF 引擎 (pdf.js) 未加载');
+      const err = new Error(t('pdf.vendor'));
       err.code = 'VENDOR_MISSING';
       throw err;
     }
@@ -122,7 +93,7 @@
       destroy();
       return { getState: () => ({}), destroy };
     }
-    if (!resp.ok) throw await createHttpError(resp, '加载 PDF 失败');
+    if (!resp.ok) throw await createHttpError(resp, t('pdf.loadFailed'));
     const pdfBuffer = await resp.arrayBuffer();
     if (checkDead()) {
       destroy();
@@ -169,7 +140,7 @@
     prevBtn.type = 'button';
     prevBtn.className = 'ws-btn-ghost';
     prevBtn.textContent = '‹';
-    prevBtn.title = '上一页';
+    prevBtn.title = t('viewer.previousPage');
 
     const pageInput = document.createElement('input');
     pageInput.type = 'number';
@@ -187,7 +158,7 @@
     nextBtn.type = 'button';
     nextBtn.className = 'ws-btn-ghost';
     nextBtn.textContent = '›';
-    nextBtn.title = '下一页';
+    nextBtn.title = t('viewer.nextPage');
 
     leftGroup.append(prevBtn, pageInput, pageTotalSpan, nextBtn);
 
@@ -195,19 +166,19 @@
     zoomOutBtn.type = 'button';
     zoomOutBtn.className = 'ws-btn-ghost';
     zoomOutBtn.textContent = '−';
-    zoomOutBtn.title = '缩小';
+    zoomOutBtn.title = t('viewer.zoomOut');
 
     const zoomLabelBtn = document.createElement('button');
     zoomLabelBtn.type = 'button';
     zoomLabelBtn.className = 'ws-btn-ghost';
-    zoomLabelBtn.textContent = zoomMode === 'fit' ? '适应' : `${Math.round(customScale * 100)}%`;
-    zoomLabelBtn.title = '点击切换适应宽度 / 100%';
+    zoomLabelBtn.textContent = zoomMode === 'fit' ? t('viewer.fit') : `${Math.round(customScale * 100)}%`;
+    zoomLabelBtn.title = t('pdf.toggleFit');
 
     const zoomInBtn = document.createElement('button');
     zoomInBtn.type = 'button';
     zoomInBtn.className = 'ws-btn-ghost';
     zoomInBtn.textContent = '+';
-    zoomInBtn.title = '放大';
+    zoomInBtn.title = t('viewer.zoomIn');
 
     leftGroup.append(zoomOutBtn, zoomLabelBtn, zoomInBtn);
 
@@ -217,7 +188,7 @@
       outlineBtn.type = 'button';
       outlineBtn.className = `ws-chip-btn ${showOutline ? 'is-active' : ''}`;
       const listIcon = global.WSIcons?.render ? global.WSIcons.render('ui-list', { size: 12 }) : '';
-      outlineBtn.innerHTML = `${listIcon}<span>目录</span>`;
+      outlineBtn.innerHTML = `${listIcon}<span>${escapeHtml(t('pdf.outline'))}</span>`;
       leftGroup.appendChild(outlineBtn);
     }
 
@@ -226,7 +197,7 @@
       slideModeBtn = document.createElement('button');
       slideModeBtn.type = 'button';
       slideModeBtn.className = `ws-chip-btn ${slideContinuous ? 'is-active' : ''}`;
-      slideModeBtn.textContent = slideContinuous ? '单页放映' : '连续浏览';
+      slideModeBtn.textContent = slideContinuous ? t('pdf.singlePage') : t('pdf.continuous');
       leftGroup.appendChild(slideModeBtn);
     }
 
@@ -336,7 +307,7 @@
         btn.type = 'button';
         btn.className = 'ws-toc-item';
         btn.style.paddingLeft = `${6 + depth * 12}px`;
-        btn.textContent = item.title || '(无标题)';
+        btn.textContent = item.title || t('pdf.untitled');
         btn.title = item.title || '';
         btn.addEventListener('click', async () => {
           const target = await resolveDestPage(item.dest);
@@ -373,7 +344,7 @@
         outlineEl.className = 'ws-pdf-outline';
         const title = document.createElement('div');
         title.className = 'ws-reader-toc-title';
-        title.textContent = '文档目录';
+        title.textContent = t('pdf.outlineTitle');
         outlineEl.appendChild(title);
         renderOutlineItems(outline, outlineEl, 0);
         layout.appendChild(outlineEl);
@@ -392,7 +363,7 @@
 
       const scale = computeScaleForBox(firstBaseViewport, scrollEl);
       zoomLabelBtn.textContent =
-        zoomMode === 'fit' ? `适应 (${Math.round(scale * 100)}%)` : `${Math.round(scale * 100)}%`;
+        zoomMode === 'fit' ? t('viewer.fitPercent', { percent: Math.round(scale * 100) }) : `${Math.round(scale * 100)}%`;
 
       const pageBoxes = [];
       for (let p = 1; p <= numPages; p++) {
@@ -402,7 +373,7 @@
         box.dataset.rendered = '0';
         box.style.width = `${Math.floor(firstBaseViewport.width * scale)}px`;
         box.style.height = `${Math.floor(firstBaseViewport.height * scale)}px`;
-        box.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#64748b;font-size:12px;">第 ${p} 页</div>`;
+        box.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#64748b;font-size:12px;">${escapeHtml(t('pdf.page', { page: p }))}</div>`;
         viewerDiv.appendChild(box);
         pageBoxes.push(box);
       }
@@ -427,7 +398,7 @@
                     cv.height = 0;
                   }
                   b.dataset.rendered = '0';
-                  b.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#64748b;font-size:12px;">第 ${bp} 页</div>`;
+                  b.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#64748b;font-size:12px;">${escapeHtml(t('pdf.page', { page: bp }))}</div>`;
                 }
               }
             }
@@ -502,7 +473,7 @@
         const vp1 = page.getViewport({ scale: 1 });
         const scale = computeScaleForBox(vp1, slideStageEl);
         zoomLabelBtn.textContent =
-          zoomMode === 'fit' ? `适应 (${Math.round(scale * 100)}%)` : `${Math.round(scale * 100)}%`;
+          zoomMode === 'fit' ? t('viewer.fitPercent', { percent: Math.round(scale * 100) }) : `${Math.round(scale * 100)}%`;
         await renderPageIntoBox(currentPage, slideBox, scale);
         if (checkDead()) return;
         for (const tc of thumbCanvases) {
@@ -611,12 +582,13 @@
     slideModeBtn?.addEventListener('click', () => {
       slideContinuous = !slideContinuous;
       slideModeBtn.classList.toggle('is-active', slideContinuous);
-      slideModeBtn.textContent = slideContinuous ? '单页放映' : '连续浏览';
+      slideModeBtn.textContent = slideContinuous ? t('pdf.singlePage') : t('pdf.continuous');
       rebuildView();
     });
 
     if (mode === 'slide') {
       keyHandler = (e) => {
+        if (document.querySelector('dialog[open]')) return;
         if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
         if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
           e.preventDefault();
@@ -675,7 +647,7 @@
       registerCleanup,
       isStale,
     } = ctx;
-    onStatusBadge?.('pdf.js 高保真');
+    onStatusBadge?.(t('pdf.badge'));
     const rawUrl = `/api/file/raw?path=${encodeURIComponent(file.path)}&conversationId=${encodeURIComponent(
       conversationId || ''
     )}&t=${Math.floor(file.mtimeMs || Date.now())}`;

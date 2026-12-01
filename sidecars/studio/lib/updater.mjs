@@ -5,7 +5,6 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -19,7 +18,7 @@ import {
 import http from 'node:http';
 import https from 'node:https';
 import { tmpdir } from 'node:os';
-import { basename, dirname, isAbsolute, join, posix, resolve, sep } from 'node:path';
+import { basename, dirname, join, posix, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import tls from 'node:tls';
 import * as zlib from 'node:zlib';

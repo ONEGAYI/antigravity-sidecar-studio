@@ -2,6 +2,8 @@
 (function (global) {
   'use strict';
 
+  const t = (key, params, fallback = key) => global.WSI18n?.t(key, params) ?? fallback;
+
   function bindHoldConfirm({
     button,
     hintEl = null,
@@ -9,9 +11,9 @@
     tapThreshold = 240,
     hintDuration = 1400,
     doneDuration = 720,
-    hintText = '长按以关闭全部',
+    hintText = t('hold.hint', undefined, 'Hold to close all'),
     doneText = '',
-    doneAriaLabel = '已关闭全部标签页',
+    doneAriaLabel = t('hold.done', undefined, 'Closed all tabs'),
     onBeforeConfirm = null,
     onConfirm = null,
     onDoneEnd = null,
