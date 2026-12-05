@@ -4,6 +4,19 @@
 
 All notable changes to Sidecar Studio (`antigravity-sidecar-studio`) are documented here. Prebuilt offline archives and SHA-256 checksums for each release are available on [GitHub Releases](https://github.com/burnerous/antigravity-sidecar-studio/releases).
 
+## [v1.5.9](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.9) (2026-12-05)
+
+- **Security & Implicit Invariant Hardening**:
+  - `security.mjs`: Added `normalizeWinDevicePrefix` to strip/block `\\?\`, `\\.\`, and loopback admin-share (`\\localhost\c$\Windows`) bypasses, and added `resolveWithExistingAncestor` so `assertAllowedPath(..., { mustExist: false })` resolves existing symlink/junction ancestors and blocks non-existent escape paths.
+  - `updater.mjs`: Fixed `compareSemver` transitivity across valid and non-semver strings (stratified total order `V_sem > V_other` with `BigInt` numeric prerelease comparison), required non-empty `assetName` in `parseSha256Sums`, and normalized root-directory prefix checks in `extractZipSafely`.
+  - `local-opener.mjs`, `transcript.mjs`, `workspace.mjs`, and `markdown-math.js`: Ensured `assertSafeLocalOpenTarget` throws `400 HttpError` on non-strings, enforced UTF-8 byte bounds in `appendBounded`, ignored top-level JSON arrays while advancing `parseJsonlLines` offsets, capped `fuzzyScore` subsequence scores below substring matches (`<= 399` vs `[400, 1000]`) with non-negative `limit`, guarded short math placeholders, and prevented multiline backtick code spans from triggering inline `$` math.
+- **Hot-Path Performance Optimizations**:
+  - `transcript.mjs`: Added per-request `resolvedCache` / `metaCache` memoization in `extractProducedDocs` and `readTranscriptSteps`, added byte-offset LRU indexing for `readFullTranscriptStep` (with automatic streaming fallback above `32 MiB`), and switched `getCachedTranscriptObjects` to single-FD reads with LRU eviction.
+  - `workspace.mjs` & `markdown-math.js`: Optimized `searchWorkspace` with an indexed queue, deferred `lstatSync` on non-symlinks, and a shared `Intl.Collator`; bounded `findClosingDelimiter` scans to line/paragraph limits to eliminate quadratic backtracking on unclosed delimiters.
+- **Property-Based Testing & Release Gate**:
+  - Added a zero-dependency property-based testing engine (`sidecars/studio/tests/pbt-engine.mjs`) and 4 regression suites covering `v1.0.0`–`v1.5.8` fixes (`npm run test:prop` and `npm run bench`), documented in [INVARIANTS_AND_PROOFS.md](./docs/INVARIANTS_AND_PROOFS.md).
+  - Integrated `npm run test:prop` into `scripts/release.mjs` and excluded `sidecars/studio/tests/` from staged offline release archives.
+
 ## [v1.5.8](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.8) (2026-12-05)
 
 - **Fix unresponsive open-tabs quick-switcher button**: Removed the resting `transform: translateY(0)` and permanent `will-change` from `#ws-app :is(.ws-topbar, .ws-produced-strip, #previewHeader)` in `compact-chrome.css` (using `transform: none` at rest and applying `will-change` only during `.is-chrome-animating`), preventing `.ws-produced-strip` from trapping `#openTabsPopover` (and `#closeAllHoldHint`) in a lower stacking context behind `#workbenchPane`.

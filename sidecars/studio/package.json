@@ -10,7 +10,9 @@
     "node": ">=20.0.0"
   },
   "scripts": {
-    "test": "node server.mjs --test"
+    "test": "node server.mjs --test",
+    "test:prop": "node tests/run-property-tests.mjs",
+    "bench": "node tests/bench-hotpaths.mjs"
   },
   "dependencies": {
     "@highlightjs/cdn-assets": "^11.11.1",

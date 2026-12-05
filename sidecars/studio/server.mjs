@@ -34,6 +34,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { deflateRawSync } from 'node:zlib';
 
 import {
+  decodeBase64Payload,
+  MAX_RAW_FILE_BYTES,
+  parseByteRange,
+  validateSaveAsFileName,
+} from './lib/http-helpers.mjs';
+import {
   assertSafeLocalOpenTarget,
   buildLocalOpenCommand,
   revealFileInFolder,
@@ -96,38 +102,9 @@ const FILE_MIME_TYPES = {
 
 const VIDEO_STREAM_MIME_TYPES = { '.mp4': 'video/mp4' };
 const ACTIVE_DOC_EXTS = new Set(['.html', '.htm', '.svg', '.xml', '.xhtml']);
-const SAVE_AS_IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
-const MAX_RAW_FILE_BYTES = 128 * 1024 * 1024; // 128 MB safety guard
 const MAX_HASH_VERSION_BYTES = 32 * 1024 * 1024; // 32 MB version digest limit
 const MAX_POST_BODY_BYTES = 180 * 1024 * 1024; // Early HTTP POST body limit (covers base64 up to 128 MiB)
 const UI_PREFS_PATH = '/api/ui/prefs';
-const BASE64_FLAT_RE = /^[A-Za-z0-9+/]+={0,2}$/;
-
-function isValidBase64(str) {
-  return (
-    typeof str === 'string' &&
-    str.length > 0 &&
-    str.length % 4 === 0 &&
-    BASE64_FLAT_RE.test(str)
-  );
-}
-
-function decodeBase64Payload(rawContent) {
-  const cleanB64 = rawContent.replace(/\s+/g, '');
-  if (!isValidBase64(cleanB64)) {
-    throw makeHttpError(400, 'Invalid base64 payload');
-  }
-  const pad = cleanB64.endsWith('==') ? 2 : cleanB64.endsWith('=') ? 1 : 0;
-  const exactBytes = (cleanB64.length / 4) * 3 - pad;
-  if (exactBytes > MAX_RAW_FILE_BYTES) {
-    throw makeHttpError(413, `Payload too large (${exactBytes} bytes)`);
-  }
-  const buf = Buffer.from(cleanB64, 'base64');
-  if (buf.length === 0) {
-    throw makeHttpError(400, 'Refusing to write empty binary payload');
-  }
-  return buf;
-}
 
 function versionFromBuffer(st, buf = null) {
   let digest = 'large';
@@ -343,30 +320,12 @@ export function createStudioServer({
               return;
             }
 
-            const rangeHeader = req.headers.range.trim();
-            const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader);
-            if (rangeHeader.includes(',') || !match || st.size === 0 || (!match[1] && !match[2])) {
+            const parsedRange = parseByteRange(req.headers.range, st.size);
+            if (!parsedRange.ok) {
               rejectRange();
               return;
             }
-            const [, startStr, endStr] = match;
-            let start, end;
-            if (startStr === '') {
-              const suffixLen = Number(endStr);
-              if (!Number.isSafeInteger(suffixLen) || suffixLen <= 0) {
-                rejectRange();
-                return;
-              }
-              start = Math.max(0, st.size - suffixLen);
-              end = st.size - 1;
-            } else {
-              start = Number(startStr);
-              end = endStr === '' ? st.size - 1 : Math.min(Number(endStr), st.size - 1);
-              if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start >= st.size || start > end) {
-                rejectRange();
-                return;
-              }
-            }
+            const { start, end } = parsedRange;
             res.writeHead(206, {
               ...baseHeaders,
               'Content-Range': `bytes ${start}-${end}/${st.size}`,
@@ -933,22 +892,7 @@ export function createStudioServer({
           expectFile: true,
         });
 
-        const cleanName = typeof data?.fileName === 'string' ? data.fileName.trim() : '';
-        const invalidWindowsName = process.platform === 'win32' && (
-          /[<>"|?*\u0001-\u001f]/.test(cleanName) ||
-          /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])\s*\./i.test(cleanName)
-        );
-        if (
-          !cleanName || cleanName.length > 180 || /[\0/\\:]/.test(cleanName) ||
-          cleanName === '.' || cleanName === '..' || basename(cleanName) !== cleanName ||
-          invalidWindowsName
-        ) {
-          throw makeHttpError(400, 'Invalid image file name');
-        }
-        const ext = extname(cleanName);
-        if (!SAVE_AS_IMAGE_EXTS.has(ext.toLowerCase())) {
-          throw makeHttpError(400, 'Unsupported image extension (allowed: .png, .jpg, .jpeg, .webp)');
-        }
+        const { cleanName, ext, stem } = validateSaveAsFileName(data?.fileName);
 
         if (typeof data?.content !== 'string') {
           throw makeHttpError(400, 'Missing content');
@@ -959,7 +903,6 @@ export function createStudioServer({
         const buf = decodeBase64Payload(data.content);
 
         const targetDir = dirname(realSource);
-        const stem = cleanName.slice(0, -ext.length);
         const overwrite = data.overwrite === true;
         const autoRename = !overwrite && data.autoRename === true;
         const assertOriginalDirectory = () => {

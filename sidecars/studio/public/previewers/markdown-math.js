@@ -18,30 +18,37 @@
     return (index - start) % 2 === 1;
   }
 
-  function findClosingDelimiter(src, opening, start) {
+  function findClosingDelimiter(src, opening, start, limit = src.length) {
     const closing = closingDelimiters.get(opening);
     let index = src.indexOf(closing, start);
-    while (index !== -1 && isEscaped(src, index)) {
+    while (index !== -1 && index < limit && isEscaped(src, index)) {
       index = src.indexOf(closing, index + 1);
     }
-    return index;
+    return index !== -1 && index < limit ? index : -1;
+  }
+
+  function matchMathBlockAt(src, offset = 0) {
+    const slice = offset === 0 ? src : src.slice(offset);
+    const match = /^ {0,3}(\$\$(?!\$)|\\\[)/.exec(slice);
+    if (!match) return null;
+    const [prefix, delimiter] = match;
+    const close = findClosingDelimiter(src, delimiter, offset + prefix.length);
+    if (close === -1) return { unclosed: true, delimiter };
+    if (!src.slice(offset + prefix.length, close).trim()) return null;
+    const end = close + delimiter.length;
+    const trailing = /^[ \t]*(?:\n|$)/.exec(src.slice(end));
+    if (!trailing) return null;
+    return {
+      type: 'mathBlock',
+      raw: src.slice(offset, end + trailing[0].length),
+      text: src.slice(offset + prefix.length - delimiter.length, end),
+      delimiter,
+    };
   }
 
   function mathBlock(src) {
-    const match = /^ {0,3}(\$\$(?!\$)|\\\[)/.exec(src);
-    if (!match) return;
-    const [prefix, delimiter] = match;
-    const close = findClosingDelimiter(src, delimiter, prefix.length);
-    if (close === -1 || !src.slice(prefix.length, close).trim()) return;
-    const end = close + delimiter.length;
-    const trailing = /^[ \t]*(?:\n|$)/.exec(src.slice(end));
-    if (!trailing) return;
-    return {
-      type: 'mathBlock',
-      raw: src.slice(0, end + trailing[0].length),
-      text: src.slice(prefix.length - delimiter.length, end),
-      delimiter,
-    };
+    const token = matchMathBlockAt(src, 0);
+    return token && !token.unclosed ? token : undefined;
   }
 
   function mathInline(src, tokens) {
@@ -51,7 +58,14 @@
       const previous = tokens.at(-1)?.raw;
       if (previous?.endsWith('$') && !isEscaped(previous, previous.length - 1)) return;
     }
-    const close = findClosingDelimiter(src, delimiter, delimiter.length);
+    const blank = /\n[ \t]*\n/.exec(src.slice(delimiter.length));
+    const paragraphEnd = blank ? delimiter.length + blank.index : src.length;
+    let limit = paragraphEnd;
+    if (delimiter === '$') {
+      const nl = src.indexOf('\n', delimiter.length);
+      if (nl !== -1 && nl < paragraphEnd) limit = nl;
+    }
+    const close = findClosingDelimiter(src, delimiter, delimiter.length, limit);
     if (close === -1) return;
     const body = src.slice(delimiter.length, close);
     const end = close + delimiter.length;
@@ -64,7 +78,7 @@
     // Leave Markdown code spans to Marked when they start before the closing delimiter.
     for (const match of body.matchAll(/`+/g)) {
       const offset = delimiter.length + match.index;
-      if (!isEscaped(src, offset) && this.lexer.tokenizer.codespan(src.slice(offset))) return;
+      if (!isEscaped(src, offset) && this.lexer.tokenizer.codespan(src.slice(offset, paragraphEnd))) return;
     }
     const raw = src.slice(0, end);
     return { type: 'mathInline', raw, text: raw, delimiter };
@@ -89,9 +103,17 @@
             // Marked omits the first character. Only look for paragraph interruptions
             // before the next blank line; a candidate's math body can extend past it.
             const paragraphEnd = /\n[ \t]*\n/.exec(src)?.index ?? src.length;
+            const unclosedDelims = new Set();
             for (const match of src.slice(0, paragraphEnd).matchAll(/\n(?= {0,3}(?:\$\$(?!\$)|\\\[))/g)) {
               const start = match.index + 1;
-              if (mathBlock(src.slice(start))) return start;
+              const delim = src.slice(start).trimStart().startsWith('\\[') ? '\\[' : '$$';
+              if (unclosedDelims.has(delim)) continue;
+              const res = matchMathBlockAt(src, start);
+              if (res?.unclosed) {
+                unclosedDelims.add(res.delimiter);
+                continue;
+              }
+              if (res) return start;
             }
           },
           tokenizer: mathBlock,
@@ -115,7 +137,7 @@
       const raw = el.textContent;
       const opening = el.dataset.wsMathDelim;
       const closing = closingDelimiters.get(opening);
-      if (!closing || !raw.startsWith(opening) || !raw.endsWith(closing)) continue;
+      if (!closing || raw.length <= opening.length + closing.length || !raw.startsWith(opening) || !raw.endsWith(closing)) continue;
       const tex = raw.slice(opening.length, -closing.length);
       mathRawMap.set(el, raw);
       el.dataset.wsMathRaw = raw;
@@ -167,8 +189,9 @@
 
     // Use a marker absent from the copied subtree to link clones to tracked originals.
     let marker = 'data-ws-math-quote';
-    const ancestor = expanded.commonAncestorContainer;
-    while (ancestor.querySelector('[' + marker + ']')) marker += '-';
+    const rawAncestor = expanded.commonAncestorContainer;
+    const ancestor = rawAncestor.nodeType === 1 ? rawAncestor : rawAncestor.parentElement;
+    while (ancestor?.querySelector?.('[' + marker + ']')) marker += '-';
     let fragment;
     try {
       selectedMath.forEach((el, index) => el.setAttribute(marker, index));

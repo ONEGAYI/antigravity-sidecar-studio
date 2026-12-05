@@ -4,6 +4,19 @@
 
 本文件记录 Sidecar Studio（`antigravity-sidecar-studio`）所有正式版本的主要变更。各版本离线整合包与 SHA-256 校验信息请前往对应的 [GitHub Releases](https://github.com/burnerous/antigravity-sidecar-studio/releases) 页面获取。
 
+## [v1.5.9](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.9) (2026-12-05)
+
+- **底层安全与隐式不变量加固**：
+  - `security.mjs` 新增 Windows 扩展/设备路径前缀归一化（`normalizeWinDevicePrefix`）与本地环回管理共享拦截（`\\localhost\c$\Windows` 等），并在 `assertAllowedPath(..., { mustExist: false })` 中通过 `resolveWithExistingAncestor` 解析已存在祖先真实路径，彻底封堵尚未创建文件通过符号链接/Junction 逃逸工作区的边界。
+  - `updater.mjs` 修复 `compareSemver` 在规范版本与非规范版本混比时的传递性三元环（建立 `V_sem > V_other` 分层全序并用 `BigInt` 比较数字 prerelease），修复 `parseSha256Sums` 空文件名误匹配首行及 `extractZipSafely` 根目录前缀边界检查。
+  - `local-opener.mjs`、`transcript.mjs`、`workspace.mjs` 与 `markdown-math.js` 分别修复：非字符串目标返回 `400 HttpError`、`appendBounded` 严格按 UTF-8 字节截断、`parseJsonlLines` 排除数组与非对象行推进偏移、`fuzzyScore` 子串匹配严格占优（`[400, 1000]` vs `[1, 399]`）与负数 `limit` 保护、`renderMathInFragment` 短占位符拦截以及行内 `$` 对跨行反引号代码片段的识别。
+- **热点路径性能优化**：
+  - `transcript.mjs`：`extractProducedDocs` 与 `readTranscriptSteps` 引入请求级路径/元数据记忆化缓存（`resolvedCache` / `metaCache`），`readFullTranscriptStep` 引入字节偏移 LRU 索引并保留 `> 32 MiB` 流式回退；`getCachedTranscriptObjects` 改为单 FD 读取与 LRU 淘汰。
+  - `workspace.mjs` & `markdown-math.js`：`searchWorkspace` 采用索引队列、非符号链接先算分再按需 `lstatSync` 及复用 `Intl.Collator`；`markdown-math.js` 对未闭合定界符按段落/换行限界，消除病理输入下的 $O(N^2)$ 回溯。
+- **属性测试工程与发版门禁**：
+  - 新增零依赖属性测试引擎（`sidecars/studio/tests/pbt-engine.mjs`）与 4 套属性回归套件（覆盖 `v1.0.0`–`v1.5.8` 历史缺陷与隐式不变量，支持 `npm run test:prop` 与 `npm run bench`），并输出形式化不变量证明与反例报告 [INVARIANTS_AND_PROOFS.md](./docs/INVARIANTS_AND_PROOFS.md)。
+  - 将 `npm run test:prop` 接入 `scripts/release.mjs` 发版门禁，同时打包离线整合包时自动排除 `sidecars/studio/tests/`。
+
 ## [v1.5.8](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.8) (2026-12-05)
 
 - **修复标签栏速查按钮点击无反应**：修正 `compact-chrome.css` 中展开态常驻 `transform: translateY(0)` 与 `will-change` 导致 `.ws-produced-strip` 创建低层级层叠上下文的问题，改为展开态 `transform: none` 并仅在 `.is-chrome-animating` 过渡期间启用 `will-change`，使 `#openTabsPopover`（及长按关闭提示）正常浮于工作台之上。

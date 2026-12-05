@@ -389,7 +389,7 @@ async function main() {
     console.log(`[3/6] [dry-run] 跳过写入版本号修改（将同步目标设为 ${version}）`);
   }
 
-  console.log('[4/6] 运行 sidecars/studio 自动化自测 (npm test)...');
+  console.log('[4/6] 运行 sidecars/studio 自动化自测 (npm test + test:prop)...');
   const testOut = runNpm(['test'], { cwd: STUDIO_DIR, capture: true });
   const testLine =
     testOut
@@ -397,10 +397,20 @@ async function main() {
       .find((l) => l.includes('ALL PASSED'))
       ?.trim() || 'npm test ALL PASSED';
   const metricMatch = /staticRoutes=\d+,\s*xlsx=[^\s,)]+/.exec(testLine);
+  const propOut = runNpm(['run', 'test:prop'], { cwd: STUDIO_DIR, capture: true });
+  const propLine =
+    propOut
+      .split(/\r?\n/)
+      .find((l) => l.includes('ALL PASSED'))
+      ?.trim() || 'npm run test:prop ALL PASSED';
+  if (!propOut.includes('ALL PASSED')) {
+    fail(`属性测试未通过:\n${propOut}`);
+  }
   const safeTestSummary = metricMatch
-    ? `npm test ALL PASSED (${metricMatch[0]})`
-    : 'npm test ALL PASSED';
+    ? `npm test ALL PASSED (${metricMatch[0]}); prop-tests ALL PASSED`
+    : 'npm test ALL PASSED; prop-tests ALL PASSED';
   console.log(`  ✓ ${safeTestSummary}`);
+  console.log(`  ✓ ${propLine}`);
 
   const tempRoot = mkdtempSync(join(tmpdir(), 'sidecar-release-'));
   try {
@@ -425,9 +435,12 @@ async function main() {
     for (const dirName of ['assets', 'rules', 'skills']) {
       cpSync(join(REPO_ROOT, dirName), join(stagePlugin, dirName), { recursive: true });
     }
+    const testsDir = join(STUDIO_DIR, 'tests');
     cpSync(STUDIO_DIR, join(stagePlugin, 'sidecars', 'studio'), {
       recursive: true,
-      filter: (src) => !/(?:^|[\\/])(\.DS_Store|Thumbs\.db|Desktop\.ini|cache|\.cache|tmp)$/i.test(src),
+      filter: (src) =>
+        src !== testsDir &&
+        !/(?:^|[\\/])(\.DS_Store|Thumbs\.db|Desktop\.ini|cache|\.cache|tmp)$/i.test(src),
     });
     runNpm(['prune', '--omit=dev'], { cwd: join(stagePlugin, 'sidecars', 'studio') });
 
