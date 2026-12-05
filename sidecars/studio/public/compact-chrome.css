@@ -31,7 +31,7 @@
 }
 
 @container preview-pane (max-width: 540px) {
-  #previewLocateTreeBtn, #previewOpenLocalBtn, #previewSendPathBtn { display: none; }
+  #previewLocateTreeBtn, #previewOpenLocalBtn { display: none; }
   #previewHeaderMoreWrap { display: flex; }
   .ws-preview-actions { max-width: 70%; gap: 3px; }
   .ws-subtoolbar-content .ws-seg button { padding-inline: 5px; }
@@ -85,9 +85,8 @@
 #ws-app :is(.ws-topbar, .ws-produced-strip, #previewHeader) {
   block-size: auto;
   opacity: 1;
-  transform: translateY(0);
+  transform: none;
   visibility: visible;
-  will-change: block-size, opacity, transform;
   transition:
     block-size 240ms cubic-bezier(0.16, 1, 0.3, 1),
     min-block-size 240ms cubic-bezier(0.16, 1, 0.3, 1),
@@ -100,6 +99,7 @@
 
 #ws-app.is-chrome-animating :is(.ws-topbar, .ws-produced-strip, #previewHeader) {
   overflow: hidden;
+  will-change: block-size, opacity, transform;
 }
 
 #ws-app.is-chrome-collapsed :is(.ws-topbar, .ws-produced-strip, #previewHeader) {

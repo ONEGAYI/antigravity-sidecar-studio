@@ -4,6 +4,13 @@
 
 本文件记录 Sidecar Studio（`antigravity-sidecar-studio`）所有正式版本的主要变更。各版本离线整合包与 SHA-256 校验信息请前往对应的 [GitHub Releases](https://github.com/burnerous/antigravity-sidecar-studio/releases) 页面获取。
 
+## [v1.5.8](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.8) (2026-12-05)
+
+- **修复标签栏速查按钮点击无反应**：修正 `compact-chrome.css` 中展开态常驻 `transform: translateY(0)` 与 `will-change` 导致 `.ws-produced-strip` 创建低层级层叠上下文的问题，改为展开态 `transform: none` 并仅在 `.is-chrome-animating` 过渡期间启用 `will-change`，使 `#openTabsPopover`（及长按关闭提示）正常浮于工作台之上。
+- **预览栏操作精简与「打开所在目录」升级**：
+  - 移除预览顶栏及窄屏「更多」菜单中的「发路径」按钮（保留文件树内的「引用 / 发送文件路径给 AI」入口）。
+  - 将预览栏「本地打开」改为「打开所在目录 / Reveal in Folder」：Windows 调用 `explorer.exe /select,"<path>"` 直接定位并选中文件，macOS 使用 `open -R`，Linux 使用 `xdg-open` 打开父目录；因不再直接执行文件，同步放开工作区内任意文件类型的目录定位（工作区与对话安全边界校验不变），并同步更新中英双语 i18n 与视频预览提示文案。
+
 ## [v1.5.7](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.7) (2026-12-05)
 
 - **Markdown 离线 LaTeX 数学公式渲染（KaTeX，Issue #5）**：

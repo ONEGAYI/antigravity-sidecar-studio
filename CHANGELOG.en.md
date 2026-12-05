@@ -4,6 +4,13 @@
 
 All notable changes to Sidecar Studio (`antigravity-sidecar-studio`) are documented here. Prebuilt offline archives and SHA-256 checksums for each release are available on [GitHub Releases](https://github.com/burnerous/antigravity-sidecar-studio/releases).
 
+## [v1.5.8](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.8) (2026-12-05)
+
+- **Fix unresponsive open-tabs quick-switcher button**: Removed the resting `transform: translateY(0)` and permanent `will-change` from `#ws-app :is(.ws-topbar, .ws-produced-strip, #previewHeader)` in `compact-chrome.css` (using `transform: none` at rest and applying `will-change` only during `.is-chrome-animating`), preventing `.ws-produced-strip` from trapping `#openTabsPopover` (and `#closeAllHoldHint`) in a lower stacking context behind `#workbenchPane`.
+- **Streamline preview toolbar & switch "Open Locally" to "Reveal in Folder"**:
+  - Removed the **Send Path** (`#previewSendPathBtn`) button from the preview header and its narrow-mode `⋯` overflow menu (while keeping the file tree's **Quote / Send File Path to AI** actions).
+  - Replaced **Open Locally** with **Reveal in Folder**: runs `explorer.exe /select,"<path>"` on Windows, `open -R` on macOS, and `xdg-open <parentDir>` on Linux. Since revealing a file never executes it, extension-based execution blocking was removed while keeping workspace and active-conversation boundary checks intact; updated bilingual i18n strings and video fallback hints accordingly.
+
 ## [v1.5.7](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.7) (2026-12-05)
 
 - **Offline LaTeX math rendering in Markdown preview (KaTeX, Issue #5)**:

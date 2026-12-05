@@ -1,104 +1,63 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { dirname, extname, isAbsolute, join } from 'node:path';
+import { join, posix, win32 } from 'node:path';
 import { makeHttpError } from './security.mjs';
-
-export const BLOCKED_LOCAL_OPEN_EXTS = new Set([
-  '.exe',
-  '.com',
-  '.msi',
-  '.msp',
-  '.msu',
-  '.scr',
-  '.pif',
-  '.cpl',
-  '.msc',
-  '.bat',
-  '.cmd',
-  '.vbs',
-  '.vbe',
-  '.jse',
-  '.wsf',
-  '.wsh',
-  '.hta',
-  '.lnk',
-  '.url',
-  '.reg',
-  '.scf',
-  '.command',
-  '.app',
-  '.dmg',
-  '.pkg',
-  '.desktop',
-  '.appimage',
-]);
 
 const MAX_STDIO_BYTES = 8192;
 
-const WIN_SHELL_OPEN_SCRIPT = [
+const WIN_REVEAL_SCRIPT = [
   "$ErrorActionPreference = 'Stop'",
   '[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)',
   '$target = $env:SIDECAR_OPEN_TARGET',
-  '$workdir = $env:SIDECAR_OPEN_WORKDIR',
+  'if (-not $target) {',
+  "  [Console]::Error.WriteLine('Missing target path')",
+  '  exit 1',
+  '}',
+  "$target = $target.Replace('/', '\\')",
+  'if (-not (Test-Path -LiteralPath $target)) {',
+  "  [Console]::Error.WriteLine('Target file does not exist')",
+  '  exit 1',
+  '}',
+  "$sysRoot = if ($env:SystemRoot) { $env:SystemRoot } else { 'C:\\Windows' }",
+  "$explorer = Join-Path $sysRoot 'explorer.exe'",
   '$psi = New-Object System.Diagnostics.ProcessStartInfo',
-  '$psi.FileName = $target',
+  '$psi.FileName = $explorer',
+  '$psi.Arguments = \'/select,"\' + $target.Replace(\'"\', \'\') + \'"\'',
   '$psi.UseShellExecute = $true',
   '$psi.ErrorDialog = $false',
-  'if ($workdir) { $psi.WorkingDirectory = $workdir }',
   'try {',
   '  $proc = [System.Diagnostics.Process]::Start($psi)',
   '  if ($proc) { $proc.Dispose() }',
   '} catch {',
-  '  $ex = $_.Exception',
-  '  $win32 = $null',
-  '  while ($ex) {',
-  '    if ($ex -is [System.ComponentModel.Win32Exception]) { $win32 = $ex; break }',
-  '    $ex = $ex.InnerException',
-  '  }',
-  '  if ($win32 -and $win32.NativeErrorCode -eq 1155) {',
-  '    $psiOpenAs = New-Object System.Diagnostics.ProcessStartInfo',
-  '    $psiOpenAs.FileName = $target',
-  "    $psiOpenAs.Verb = 'openas'",
-  '    $psiOpenAs.UseShellExecute = $true',
-  '    $psiOpenAs.ErrorDialog = $false',
-  '    if ($workdir) { $psiOpenAs.WorkingDirectory = $workdir }',
-  '    $proc2 = [System.Diagnostics.Process]::Start($psiOpenAs)',
-  '    if ($proc2) { $proc2.Dispose() }',
-  "    Write-Output 'OPEN_AS'",
-  '  } else {',
-  '    $msg = if ($win32) { $win32.Message } else { $_.Exception.Message }',
-  '    [Console]::Error.WriteLine($msg)',
-  '    exit 1',
-  '  }',
+  '  $msg = $_.Exception.Message',
+  '  [Console]::Error.WriteLine($msg)',
+  '  exit 1',
   '}',
 ].join('\n');
 
-const WIN_SHELL_OPEN_ENCODED = Buffer.from(WIN_SHELL_OPEN_SCRIPT, 'utf16le').toString('base64');
+const WIN_REVEAL_ENCODED = Buffer.from(WIN_REVEAL_SCRIPT, 'utf16le').toString('base64');
 
 /**
- * Validate that the target path is safe to launch with the local OS default application.
+ * Validate that the target path is an absolute local path safe to reveal in the file manager.
  */
-export function assertSafeLocalOpenTarget(targetPath) {
+export function assertSafeLocalOpenTarget(targetPath, { platform = process.platform } = {}) {
+  const isAbs = platform === 'win32' ? win32.isAbsolute(targetPath) : posix.isAbsolute(targetPath);
   if (
     typeof targetPath !== 'string' ||
     !targetPath.trim() ||
     targetPath.includes('\0') ||
-    !isAbsolute(targetPath)
+    !isAbs
   ) {
     throw makeHttpError(400, 'Invalid local file path');
-  }
-  const ext = extname(targetPath).toLowerCase();
-  if (ext && BLOCKED_LOCAL_OPEN_EXTS.has(ext)) {
-    throw makeHttpError(403, `出于安全限制，不支持直接通过本地默认应用运行此类文件 (${ext})`);
   }
   return targetPath;
 }
 
 /**
- * Build the OS-specific command and environment to open a file with its default app.
+ * Build the OS-specific command and environment to reveal a file in the system file manager.
  */
 export function buildLocalOpenCommand(targetPath, { platform = process.platform, env = process.env } = {}) {
-  assertSafeLocalOpenTarget(targetPath);
+  assertSafeLocalOpenTarget(targetPath, { platform });
 
   if (platform === 'win32') {
     const sysPs = join(
@@ -112,11 +71,11 @@ export function buildLocalOpenCommand(targetPath, { platform = process.platform,
       platform === process.platform && !existsSync(sysPs) ? 'powershell.exe' : sysPs;
     return {
       command,
-      args: ['-NoProfile', '-NonInteractive', '-EncodedCommand', WIN_SHELL_OPEN_ENCODED],
+      args: ['-NoProfile', '-NonInteractive', '-EncodedCommand', WIN_REVEAL_ENCODED],
       env: {
         ...env,
         SIDECAR_OPEN_TARGET: targetPath,
-        SIDECAR_OPEN_WORKDIR: dirname(targetPath),
+        SIDECAR_OPEN_WORKDIR: win32.dirname(targetPath),
       },
       detached: false,
       waitMode: 'exit',
@@ -127,7 +86,7 @@ export function buildLocalOpenCommand(targetPath, { platform = process.platform,
     const command = platform === process.platform && !existsSync('/usr/bin/open') ? 'open' : '/usr/bin/open';
     return {
       command,
-      args: [targetPath],
+      args: ['-R', targetPath],
       env: { ...env },
       detached: false,
       waitMode: 'exit',
@@ -136,7 +95,7 @@ export function buildLocalOpenCommand(targetPath, { platform = process.platform,
 
   return {
     command: 'xdg-open',
-    args: [targetPath],
+    args: [posix.dirname(targetPath)],
     env: { ...env },
     detached: true,
     waitMode: 'grace',
@@ -151,9 +110,9 @@ function appendBounded(current, chunk) {
 }
 
 /**
- * Open a validated file path using the local OS default application without shell interpolation.
+ * Reveal a validated file path in the local OS file manager without shell interpolation.
  */
-export function openFileWithDefaultApp(
+export function revealFileInFolder(
   targetPath,
   {
     platform = process.platform,
@@ -240,7 +199,7 @@ export function openFileWithDefaultApp(
       try {
         child?.kill?.();
       } catch {}
-      rejectOnce(new Error('使用本机默认应用打开超时'));
+      rejectOnce(new Error('打开所在目录超时'));
     }, timeoutMs);
 
     child.on('error', (err) => {
@@ -256,7 +215,7 @@ export function openFileWithDefaultApp(
         try {
           child?.unref?.();
         } catch {}
-        resolveOnce({ launched: true, mode: 'default' });
+        resolveOnce({ launched: true, mode: 'reveal' });
       }, graceMs);
     }
 
@@ -265,11 +224,11 @@ export function openFileWithDefaultApp(
         if (code === 0) {
           resolveOnce({
             launched: true,
-            mode: stdout.includes('OPEN_AS') ? 'open-with' : 'default',
+            mode: 'reveal',
           });
         } else {
           const msg = stderr.trim();
-          rejectOnce(new Error(msg || `本地默认应用启动失败 (code=${code ?? signal})`));
+          rejectOnce(new Error(msg || `资源管理器打开失败 (code=${code ?? signal})`));
         }
       };
 

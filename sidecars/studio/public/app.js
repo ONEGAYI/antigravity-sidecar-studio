@@ -970,11 +970,7 @@
         showToast(t('preview.localFailed', { error: errMsg }), 3000);
         return false;
       }
-      if (resData.mode === 'open-with') {
-        showToast(t('preview.chooseApp', { name: file.name }), 2400);
-      } else {
-        showToast(t('preview.localOpened', { name: file.name }), 2000);
-      }
+      showToast(t('preview.localOpened', { name: file.name }), 2000);
       return true;
     } catch (err) {
       showToast(t('preview.localFailed', { error: err?.message || String(err) }), 3000);
@@ -1613,9 +1609,6 @@
   });
   $('previewOpenLocalBtn')?.addEventListener('click', (e) => {
     openInLocalApp(state.activeFile, e.currentTarget);
-  });
-  $('previewSendPathBtn').addEventListener('click', () => {
-    if (state.activeFile) sendFilePathToAgent(state.activeFile);
   });
 
   // ---------- 在工作区文件树中展开并高亮定位目标文件 ----------

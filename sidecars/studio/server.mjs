@@ -36,7 +36,7 @@ import { deflateRawSync } from 'node:zlib';
 import {
   assertSafeLocalOpenTarget,
   buildLocalOpenCommand,
-  openFileWithDefaultApp,
+  revealFileInFolder,
 } from './lib/local-opener.mjs';
 import { OfficeConverter } from './lib/office-converter.mjs';
 import {
@@ -243,7 +243,7 @@ export function createStudioServer({
   updaterOptions,
   prepareForSelfUpdate,
   onRestart,
-  openLocalFile = openFileWithDefaultApp,
+  openLocalFile = revealFileInFolder,
 } = {}) {
   const app = new SidecarApp();
   const security = new SecurityManager();
@@ -1063,7 +1063,7 @@ export function createStudioServer({
         return jsonResponse(ResponseClass, {
           success: true,
           path: target,
-          mode: result?.mode || 'default',
+          mode: result?.mode || 'reveal',
         });
       } catch (err) {
         return handleApiError(ResponseClass, err);
@@ -1432,7 +1432,7 @@ async function runSelfTests() {
   process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN = token;
   process.env.ANTIGRAVITY_CONVERSATION_ID = convId;
 
-  let openLocalMode = 'default';
+  let openLocalMode = 'reveal';
   let openLocalError = null;
   const openLocalCalls = [];
 
@@ -1472,10 +1472,15 @@ async function runSelfTests() {
     assert.ok(homeHtml.includes('id="wsVendorReloadBtn"'), 'index.html must include #wsVendorReloadBtn');
     assert.ok(homeHtml.includes('id="previewOpenLocalBtn"'), 'index.html must include #previewOpenLocalBtn');
     assert.ok(
-      homeHtml.includes('title="使用本机的默认应用打开"'),
-      'index.html must expose local-open tooltip'
+      homeHtml.includes('title="在资源管理器中打开本地文件所在路径"'),
+      'index.html must expose reveal-in-folder tooltip'
     );
     assert.ok(!homeHtml.includes('id="previewOpenNativeBtn"'), 'index.html must replace #previewOpenNativeBtn');
+    assert.ok(!homeHtml.includes('id="previewSendPathBtn"'), 'index.html must remove #previewSendPathBtn');
+    assert.ok(
+      !homeHtml.includes('data-file-action="previewSendPathBtn"'),
+      'index.html must remove previewSendPathBtn from overflow menu'
+    );
     const imageScript = homeHtml.indexOf('<script src="/previewers/image-viewer.js"></script>');
     const appScript = homeHtml.indexOf('<script src="/app.js"></script>');
     assert.ok(imageScript >= 0 && imageScript < appScript, 'image previewer must load before app.js');
@@ -2615,7 +2620,7 @@ async function runSelfTests() {
           (err) => err?.status === 400
         );
       }
-      for (const blockedName of [
+      for (const winTarget of [
         'C:\\tmp\\tool.exe',
         'C:\\tmp\\TOOL.EXE',
         'C:\\tmp\\run.bat',
@@ -2624,13 +2629,11 @@ async function runSelfTests() {
         'C:\\tmp\\script.vbs',
         'C:\\tmp\\app.hta',
         'C:\\tmp\\link.url',
-        '/tmp/run.command',
-        '/tmp/app.desktop',
       ]) {
-        assert.throws(
-          () => assertSafeLocalOpenTarget(blockedName),
-          (err) => err?.status === 403
-        );
+        assert.equal(assertSafeLocalOpenTarget(winTarget, { platform: 'win32' }), winTarget);
+      }
+      for (const posixTarget of ['/tmp/run.command', '/tmp/app.desktop']) {
+        assert.equal(assertSafeLocalOpenTarget(posixTarget, { platform: 'linux' }), posixTarget);
       }
       for (const safeName of [
         sampleMd,
@@ -2655,17 +2658,20 @@ async function runSelfTests() {
       const encodedIdx = winPlan.args.indexOf('-EncodedCommand');
       assert.ok(encodedIdx >= 0 && winPlan.args[encodedIdx + 1]);
       const decodedScript = Buffer.from(winPlan.args[encodedIdx + 1], 'base64').toString('utf16le');
+      assert.ok(decodedScript.includes('explorer.exe'));
+      assert.ok(decodedScript.includes('/select,'));
+      assert.ok(decodedScript.includes('Test-Path -LiteralPath'));
       assert.ok(decodedScript.includes('ProcessStartInfo'));
       assert.ok(decodedScript.includes('UseShellExecute = $true'));
 
       const macPlan = buildLocalOpenCommand('/tmp/a & b.pdf', { platform: 'darwin', env: {} });
       assert.equal(macPlan.command, '/usr/bin/open');
-      assert.deepEqual(macPlan.args, ['/tmp/a & b.pdf']);
+      assert.deepEqual(macPlan.args, ['-R', '/tmp/a & b.pdf']);
       assert.equal(macPlan.waitMode, 'exit');
 
       const linuxPlan = buildLocalOpenCommand('/tmp/a & b.pdf', { platform: 'linux', env: {} });
       assert.equal(linuxPlan.command, 'xdg-open');
-      assert.deepEqual(linuxPlan.args, ['/tmp/a & b.pdf']);
+      assert.deepEqual(linuxPlan.args, ['/tmp']);
       assert.equal(linuxPlan.detached, true);
       assert.equal(linuxPlan.waitMode, 'grace');
 
@@ -2680,33 +2686,27 @@ async function runSelfTests() {
         return child;
       };
       try {
-        const resDefault = await openFileWithDefaultApp('/tmp/demo.md', {
+        const resDefault = await revealFileInFolder('/tmp/demo.md', {
           platform: 'darwin',
           spawnFn: makeFakeSpawner('process.exit(0);'),
         });
-        assert.deepEqual(resDefault, { launched: true, mode: 'default' });
-
-        const resOpenWith = await openFileWithDefaultApp('C:\\tmp\\demo.xyz', {
-          platform: 'win32',
-          spawnFn: makeFakeSpawner("process.stdout.write('OPEN_AS\\n'); process.exit(0);"),
-        });
-        assert.deepEqual(resOpenWith, { launched: true, mode: 'open-with' });
+        assert.deepEqual(resDefault, { launched: true, mode: 'reveal' });
 
         await assert.rejects(
-          openFileWithDefaultApp('C:\\tmp\\demo.md', {
+          revealFileInFolder('C:\\tmp\\demo.md', {
             platform: 'win32',
-            spawnFn: makeFakeSpawner("process.stderr.write('No association\\n'); process.exit(1);"),
+            spawnFn: makeFakeSpawner("process.stderr.write('Target file does not exist\\n'); process.exit(1);"),
           }),
-          /No association/
+          /Target file does not exist/
         );
 
         const startedAt = Date.now();
-        const resGrace = await openFileWithDefaultApp('/tmp/demo.md', {
+        const resGrace = await revealFileInFolder('/tmp/demo.md', {
           platform: 'linux',
           graceMs: 80,
           spawnFn: makeFakeSpawner('setTimeout(() => process.exit(0), 5000);'),
         });
-        assert.deepEqual(resGrace, { launched: true, mode: 'default' });
+        assert.deepEqual(resGrace, { launched: true, mode: 'reveal' });
         assert.ok(Date.now() - startedAt < 1000, 'grace mode should resolve without waiting for GUI exit');
       } finally {
         for (const c of spawnedTestChildren) {
@@ -2718,7 +2718,7 @@ async function runSelfTests() {
 
       if (process.platform === 'win32') {
         await assert.rejects(
-          openFileWithDefaultApp(join(tmpRoot, 'definitely-missing-file.txt')),
+          revealFileInFolder(join(tmpRoot, 'definitely-missing-file.txt')),
           (err) => typeof err?.message === 'string' && err.message.trim().length > 0
         );
       }
@@ -2752,20 +2752,18 @@ async function runSelfTests() {
       const blockedExe = join(wsDir, 'tool.exe');
       writeFileSync(blockedBat, '@echo off\n', 'utf8');
       writeFileSync(blockedExe, Buffer.from('MZ'));
-      assert.equal((await openLocal({ path: blockedBat, workspaceGen: curGen })).status, 403);
-      assert.equal((await openLocal({ path: blockedExe, workspaceGen: curGen })).status, 403);
       assert.equal((await openLocal({ path: trPath, workspaceGen: curGen })).status, 403);
       assert.equal((await openLocal({ path: otherConvImg, workspaceGen: curGen })).status, 403);
       assert.equal(openLocalCalls.length, 0, 'blocked requests must never invoke openLocalFile');
 
       const brainArtifact = join(brainDir, 'artifact.md');
       writeFileSync(brainArtifact, '# Artifact\n', 'utf8');
-      for (const target of [brainArtifact, sampleMd, sampleDoc, sampleVideo]) {
+      for (const target of [brainArtifact, sampleMd, sampleDoc, sampleVideo, blockedBat, blockedExe]) {
         const rOpen = await openLocal({ path: target, workspaceGen: curGen });
         assert.equal(rOpen.status, 200);
         const rJson = await rOpen.json();
         assert.equal(rJson.success, true);
-        assert.equal(rJson.mode, 'default');
+        assert.equal(rJson.mode, 'reveal');
         assert.equal(rJson.path, realpathSync(target));
       }
       assert.deepEqual(openLocalCalls, [
@@ -2773,13 +2771,9 @@ async function runSelfTests() {
         realpathSync(sampleMd),
         realpathSync(sampleDoc),
         realpathSync(sampleVideo),
+        realpathSync(blockedBat),
+        realpathSync(blockedExe),
       ]);
-
-      openLocalMode = 'open-with';
-      const rOpenWith = await openLocal({ path: sampleMd, workspaceGen: curGen });
-      assert.equal(rOpenWith.status, 200);
-      assert.equal((await rOpenWith.json()).mode, 'open-with');
-      openLocalMode = 'default';
 
       openLocalError = new Error('模拟启动失败');
       const rOpenErr = await openLocal({ path: sampleMd, workspaceGen: curGen });

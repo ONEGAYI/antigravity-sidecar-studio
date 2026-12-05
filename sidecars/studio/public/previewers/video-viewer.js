@@ -73,7 +73,7 @@
         if (video.paused || video.ended) await video.play();
         else video.pause();
       } catch {
-        if (live()) showToast?.(t('video.playFailed', undefined, 'Could not play this video. Try again or select Open Locally.'));
+        if (live()) showToast?.(t('video.playFailed', undefined, 'Could not play this video. Try again or select Reveal in Folder.'));
       }
     }
     const playButton = button(t('video.play', undefined, 'Play'), togglePlayback);
@@ -150,7 +150,7 @@
       card.setAttribute('role', 'status');
       card.append(
         element('strong', '', t('video.error', undefined, 'Could Not Load or Decode Video')),
-        element('p', '', t('video.errorHelp', undefined, 'The file may be inaccessible or use an unsupported codec such as HEVC/H.265. Select Open Locally to try playing it in your default app.'))
+        element('p', '', t('video.errorHelp', undefined, 'The file may be inaccessible or use an unsupported codec such as HEVC/H.265. Select Reveal in Folder to locate and open it in a local media player.'))
       );
       frame.querySelector('.ws-video-error')?.remove();
       frame.append(card);
