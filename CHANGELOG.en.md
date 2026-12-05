@@ -4,6 +4,16 @@
 
 All notable changes to Sidecar Studio (`antigravity-sidecar-studio`) are documented here. Prebuilt offline archives and SHA-256 checksums for each release are available on [GitHub Releases](https://github.com/burnerous/antigravity-sidecar-studio/releases).
 
+## [v1.5.6](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.6) (2026-12-05)
+
+- **Compact & smoothly collapsible header chrome (Issue #4)**:
+  - Tightened the top bar, open-tabs strip, and single-line preview header (full path on filename hover), using CSS container queries (`≤ 540px`) to collapse **Locate File**, **Open Locally**, and **Send Path** into a keyboard-accessible `⋯` overflow menu.
+  - Added an in-place **Collapse / Expand Header** toggle at the trailing end of the document toolbar plus an `Alt+Z` shortcut, featuring smooth intrinsic-size transitions, reduced-motion fallbacks, `inert` focus isolation, and a collapsed-state **Staged Notes** trigger; automatically restores top bars temporarily on the welcome screen and Trajectory view to prevent getting lost, with state persisted to `localStorage` and `/api/ui/prefs`.
+- **Adjustable Markdown font size across all modes (Issue #4)**:
+  - Raised the default Markdown font size to `14px` and added `12px–24px` (`1px` step) customization across Rendered, Inline Edit, Source Edit, Split, and Source views (code blocks and Markdown source follow at `-1px`, leaving non-Markdown code files unchanged).
+  - Provided synchronized `A- / size / A+` controls in both the Markdown subtoolbar and the **Appearance & Language** popover (click the size value to reset to `14px`), with startup pre-injection to prevent flash and persistence to `localStorage` and `/api/ui/prefs`.
+- **Theme parity & internal cleanup**: Full parity across Native Default (dark/light), all 4 Optical Prism palettes, and bilingual `zh-CN`/`en` i18n; extracted `compact-chrome.css`, `compact-chrome.js`, and `test-ui-prefs.mjs`; updated `scripts/check-file-size.mjs` to allow bounded legacy growth and changelogs.
+
 ## [v1.5.5](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.5) (2026-12-01)
 
 - **English / Simplified Chinese UI language switch (Issue #3)**:

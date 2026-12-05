@@ -4,6 +4,16 @@
 
 本文件记录 Sidecar Studio（`antigravity-sidecar-studio`）所有正式版本的主要变更。各版本离线整合包与 SHA-256 校验信息请前往对应的 [GitHub Releases](https://github.com/burnerous/antigravity-sidecar-studio/releases) 页面获取。
 
+## [v1.5.6](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.6) (2026-12-05)
+
+- **顶部工作栏紧凑化与一键平滑折叠（Issue #4）**：
+  - 收紧顶栏、标签栏与单行文档头（悬停文件名查看完整路径），预览区宽度 `≤ 540px` 时通过 CSS 容器查询将「定位文件 / 本地打开 / 发路径」收进 `⋯` 键盘无障碍下拉菜单。
+  - 在文档工具栏右侧新增原地切换的「收起/展开顶部工具栏」按钮与 `Alt+Z` 快捷键，支持平滑过渡动画、减弱动效回退、`inert` 焦点隔离与收起态「待发批注」入口，并在空欢迎页与对话轨迹视图自动临时展开防迷路；折叠偏好持久化至 `localStorage` 与 `/api/ui/prefs`。
+- **Markdown 全模式字号自定义调节（Issue #4）**：
+  - Markdown 正文默认字号提升至 `14px`，支持 `12px–24px`（步进 `1px`）自由调节，覆盖排版预览、预览直编、源码编辑、双栏同屏与源码只读视图（代码块与 Markdown 源码按正文 `-1px` 联动，不影响普通代码文件）。
+  - 在 Markdown 子工具栏与「外观与语言」面板双处同步调节（点击字号数字重置为 `14px`），启动内联脚本提前注入防闪烁并持久化至 `localStorage` 与 `/api/ui/prefs`。
+- **主题适配与工程整理**：完整适配原生默认（深/浅色）与光学棱镜 4 套色板及中英双语 i18n；新增独立模块 `compact-chrome.css` / `compact-chrome.js` 及 `test-ui-prefs.mjs`；优化 `scripts/check-file-size.mjs` 支持历史大文件基线控制与更新日志放行。
+
 ## [v1.5.5](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.5) (2026-12-01)
 
 - **界面中英文切换（Issue #3）**：

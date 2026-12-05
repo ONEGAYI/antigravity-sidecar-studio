@@ -51,10 +51,12 @@
   const VALID_SKINS = new Set(['default', 'prism']);
   const VALID_PRISM_VARIANTS = new Set(['auto', 'obsidian-dark', 'warm-charcoal', 'daylight-crystal', 'warm-alabaster']);
   const VALID_MOTIONS = new Set(['full', 'reduced']);
-  const DEFAULT_APPEARANCE = { skin: 'default', prismVariant: 'auto', motion: 'full' };
+  const DEFAULT_APPEARANCE = { skin: 'default', prismVariant: 'auto', motion: 'full', chromeCollapsed: false, mdFontSize: 14 };
 
   function normalizeAppearance(raw) {
     return {
+      chromeCollapsed: raw?.chromeCollapsed === true,
+      mdFontSize: global.WSCompactChrome.validMdFontSize(raw?.mdFontSize) ? raw.mdFontSize : DEFAULT_APPEARANCE.mdFontSize,
       skin: VALID_SKINS.has(raw?.skin) ? raw.skin : DEFAULT_APPEARANCE.skin,
       prismVariant: VALID_PRISM_VARIANTS.has(raw?.prismVariant) ? raw.prismVariant : DEFAULT_APPEARANCE.prismVariant,
       motion: VALID_MOTIONS.has(raw?.motion) ? raw.motion : DEFAULT_APPEARANCE.motion,
@@ -106,7 +108,6 @@
     hostTheme: 'dark',
     appearance: loadStoredAppearance(),
     appearancePopoverOpen: false,
-    appearanceDirtyLocal: false,
     stagedStorageKeyLoaded: '',
     stagedSending: false,
     contextTarget: null,
@@ -320,7 +321,13 @@
   }
 
   // ---------- Host Theme & Appearance Sync ----------
+  const { applyFontSize, syncChromeCollapseUi, stagedTrigger, fileMenu } = global.WSCompactChrome.init({
+    state, setAppearance, closeAppearancePopover, closeOpenTabsPopover,
+  });
+
   function applyAppearanceToDom() {
+    applyFontSize();
+    syncChromeCollapseUi();
     const { skin, prismVariant, motion } = state.appearance;
     const docEl = document.documentElement;
     docEl.dataset.skin = skin;
@@ -395,6 +402,7 @@
 
   // ---------- Appearance Preferences ----------
   let appearanceSave = Promise.resolve();
+  let appearanceBeforeHydration = {};
 
   function saveStoredAppearance() {
     try {
@@ -406,7 +414,7 @@
     const previousAppearance = state.appearance;
     const appearance = normalizeAppearance({ ...previousAppearance, ...patch });
     state.appearance = appearance;
-    state.appearanceDirtyLocal = true;
+    if (appearanceBeforeHydration) Object.assign(appearanceBeforeHydration, patch);
     applyAppearanceToDom();
     saveStoredAppearance();
 
@@ -416,17 +424,19 @@
     }
 
     // Preserve selection order when the user makes rapid changes.
-    appearanceSave = appearanceSave.then(() => postJson('/api/ui/prefs', appearance)).catch(() => {});
+    appearanceSave = appearanceSave.then(() => postJson('/api/ui/prefs', patch)).catch(() => {});
   }
 
   async function hydrateAppearanceFromServer() {
     try {
       const data = await getJson('/api/ui/prefs');
-      if (data?.success !== true || !data.prefs || state.appearanceDirtyLocal) return;
-      state.appearance = normalizeAppearance({ ...state.appearance, ...data.prefs });
+      if (data?.success !== true || !data.prefs) return;
+      state.appearance = normalizeAppearance({ ...state.appearance, ...data.prefs, ...appearanceBeforeHydration });
       applyAppearanceToDom();
       saveStoredAppearance();
-    } catch {}
+    } catch {} finally {
+      appearanceBeforeHydration = null;
+    }
   }
 
   function openAppearancePopover() {
@@ -531,6 +541,7 @@
   function switchMode(mode) {
     const prevMode = state.mode;
     state.mode = mode;
+    syncChromeCollapseUi();
     $('tabWorkbench').classList.toggle('is-active', mode === 'workbench');
     $('tabTrajectory').classList.toggle('is-active', mode === 'trajectory');
     $('tabWorkbench').setAttribute('aria-selected', String(mode === 'workbench'));
@@ -870,7 +881,7 @@
       closeOpenTabsPopover();
     }
     const path = e.composedPath();
-    if (state.stagedPopoverOpen && !path.includes($('stagedCommentsPopover')) && !path.includes($('stagedCommentsBtn'))) {
+    if (state.stagedPopoverOpen && !path.includes($('stagedCommentsPopover')) && !path.includes($('stagedCommentsBtn')) && !path.includes($('collapsedStagedBtn'))) {
       closeStagedPopover();
     }
     if (state.appearancePopoverOpen && !path.includes($('appearancePopover')) && !path.includes($('appearanceBtn'))) {
@@ -937,6 +948,7 @@
     if (!file?.path || file.canOpenLocal === false) return false;
     if (state.localOpenInFlight) return false;
     state.localOpenInFlight = true;
+    syncPreviewAccessUi(state.activeFile);
     if (triggerBtn) triggerBtn.disabled = true;
     try {
       const res = await apiFetch('/api/file/open-local', {
@@ -1093,6 +1105,7 @@
       openLocalBtn.title = blockedLocal
         ? t('preview.openLocalUnavailable')
         : t('preview.openLocalTitle');
+      fileMenu.syncAccess();
     }
   }
 
@@ -1142,12 +1155,15 @@
     state.activeCleanup = runCleanups;
 
     state.activeFile = file;
+    fileMenu.close();
+    syncChromeCollapseUi();
     state.activeFileSig =
       file.version || (file.mtimeMs ? `${Math.floor(file.mtimeMs)}:${file.size || 0}` : '');
 
     $('previewHeader').classList.remove('is-hidden');
-    $('previewFileIcon').innerHTML = getFileIcon(file, { size: 22 });
+    $('previewFileIcon').innerHTML = getFileIcon(file, { size: 16 });
     $('previewFileName').textContent = file.name;
+    $('previewFileName').title = file.path || file.relPath || file.name;
     $('previewFilePath').textContent = file.relPath || file.path;
     $('previewFilePath').title = file.path;
 
@@ -1898,6 +1914,7 @@
   let lastRenderedStagedCount = null;
 
   function renderStagedCommentsUi() {
+    syncChromeCollapseUi();
     const n = state.stagedComments.length;
     if (n <= 1) resetStagedClearConfirm();
     const btn = $('stagedCommentsBtn');
@@ -1986,6 +2003,7 @@
     motionClose($('tabContextMenu'));
     state.stagedPopoverOpen = true;
     motionOpen($('stagedCommentsPopover'));
+    syncChromeCollapseUi();
     const btn = $('stagedCommentsBtn');
     btn.setAttribute('aria-expanded', 'true');
     btn.classList.add('is-active');
@@ -1997,10 +2015,11 @@
     if (!state.stagedPopoverOpen) return;
     state.stagedPopoverOpen = false;
     motionClose($('stagedCommentsPopover'));
+    syncChromeCollapseUi();
     const btn = $('stagedCommentsBtn');
     btn.setAttribute('aria-expanded', 'false');
     btn.classList.remove('is-active');
-    if (restoreFocus && !btn.classList.contains('is-hidden')) btn.focus();
+    if (restoreFocus && state.stagedComments.length) stagedTrigger().focus();
   }
 
   $('quoteCommentBtn').addEventListener('click', () => {
@@ -2021,7 +2040,7 @@
     state.pendingQuote = null;
     motionClose($('quoteModal'));
     renderStagedCommentsUi();
-    const btn = $('stagedCommentsBtn');
+    const btn = stagedTrigger();
     btn.classList.remove('is-pulse');
     void btn.offsetWidth;
     btn.classList.add('is-pulse');
@@ -2029,10 +2048,12 @@
     showToast(t('staged.added', { count: state.stagedComments.length }));
   });
 
-  $('stagedCommentsBtn').addEventListener('click', () => {
+  function toggleStagedPopover() {
     if (state.stagedPopoverOpen) closeStagedPopover({ restoreFocus: true });
     else openStagedPopover();
-  });
+  }
+  $('stagedCommentsBtn').addEventListener('click', toggleStagedPopover);
+  $('collapsedStagedBtn').addEventListener('click', toggleStagedPopover);
   $('stagedCommentsCloseBtn').addEventListener('click', () => closeStagedPopover({ restoreFocus: true }));
 
   $('stagedCommentsClearBtn').addEventListener('click', () => {
@@ -2138,6 +2159,7 @@
       state.activeCleanup = null;
     }
     state.activeFile = null;
+    syncChromeCollapseUi();
     state.activeFileSig = '';
     state.hasUserClosedAll = true;
 

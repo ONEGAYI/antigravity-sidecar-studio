@@ -1,4 +1,8 @@
 window.WSI18n.register('en', {
+  'appearance.mdFontSize': 'Markdown Font Size',
+  'preview.moreActions': 'More file actions',
+  'preview.collapseChrome': 'Collapse header bars (Alt+Z)',
+  'preview.expandChrome': 'Expand header bars (Alt+Z)',
   'appearance.alabaster': 'Warm Alabaster',
   'appearance.alabasterDesc': 'Warm light',
   'appearance.charcoal': 'Warm Charcoal',

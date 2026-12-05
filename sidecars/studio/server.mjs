@@ -1897,75 +1897,8 @@ async function runSelfTests() {
     assert.equal(healthJson.missingVendorCount, 0, 'Healthy studio must report 0 missing vendors');
     assert.deepEqual(healthJson.missingVendorAssets, [], 'Healthy studio must report empty missingVendorAssets');
 
-    // UI preferences (defaults, authentication, validation, and disk persistence).
-    const prefsUrl = `${base}/api/ui/prefs`;
-    const getUiPrefs = async () => {
-      const response = await fetch(prefsUrl);
-      assert.equal(response.status, 200, 'GET UI preferences');
-      return response.json();
-    };
-    const postUiPrefsJson = (body, auth = true) =>
-      fetch(prefsUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(auth ? { 'X-Sidecar-Token': token } : {}),
-        },
-        body,
-      });
-    const postUiPrefs = (patch, auth = true) => postUiPrefsJson(JSON.stringify(patch), auth);
-    const defaultPrefs = { skin: 'default', prismVariant: 'auto', motion: 'full' };
-    assert.deepEqual(await getUiPrefs(), { success: true, prefs: defaultPrefs });
-    assert.equal(studio.uiPrefs.getFilePath(), prefsPath, 'UI preferences stay inside the test root');
-    assert.equal(existsSync(prefsPath), false, 'reading defaults does not create a file');
-
-    const customPrefs = { skin: 'prism', prismVariant: 'warm-charcoal', motion: 'reduced' };
-    const prefsUnauth = await postUiPrefs(customPrefs, false);
-    assert.equal(prefsUnauth.status, 401, 'POST UI preferences requires a token');
-    assert.equal(existsSync(prefsPath), false, 'unauthorized POST does not create a file');
-
-    const prefsSaved = await postUiPrefs(customPrefs);
-    assert.equal(prefsSaved.status, 200, 'POST UI preferences');
-    assert.deepEqual(await prefsSaved.json(), { success: true, prefs: customPrefs });
-    assert.deepEqual(JSON.parse(readFileSync(prefsPath, 'utf8')), customPrefs);
-    assert.deepEqual(await getUiPrefs(), { success: true, prefs: customPrefs });
-    assert.deepEqual(new UiPrefsStore({ dataDir: prefsDataDir }).load(), customPrefs);
-
-    const partialPrefs = await postUiPrefs({ prismVariant: 'daylight-crystal' });
-    const mergedPrefs = { skin: 'prism', prismVariant: 'daylight-crystal', motion: 'reduced' };
-    assert.equal(partialPrefs.status, 200, 'POST partial UI preferences');
-    assert.deepEqual(await partialPrefs.json(), { success: true, prefs: mergedPrefs });
-    const persistedPrefs = readFileSync(prefsPath, 'utf8');
-    assert.deepEqual(JSON.parse(persistedPrefs), mergedPrefs);
-
-    const invalidPrefs = [
-      [{ skin: 'neon' }, 'Invalid skin value'],
-      [{ prismVariant: 'bad' }, 'Invalid prismVariant value'],
-      [{ skin: 'default', motion: 'turbo' }, 'Invalid motion value'],
-      [{ foo: 'bar' }, 'Unsupported UI preference key: foo'],
-      [null, 'Invalid UI preferences payload: expected a JSON object'],
-      [[], 'Invalid UI preferences payload: expected a JSON object'],
-    ];
-    for (const [patch, error] of invalidPrefs) {
-      const response = await postUiPrefs(patch);
-      assert.equal(response.status, 400, `rejects UI preferences ${JSON.stringify(patch)}`);
-      assert.deepEqual(await response.json(), { success: false, error });
-      assert.equal(readFileSync(prefsPath, 'utf8'), persistedPrefs);
-    }
-    const malformedPrefs = await postUiPrefsJson('{not-json');
-    assert.equal(malformedPrefs.status, 400, 'rejects malformed UI preferences JSON');
-    const deepPrefs = await postUiPrefsJson(`{"foo":${'['.repeat(12_000)}null${']'.repeat(12_000)}}`);
-    assert.equal(deepPrefs.status, 400, 'rejects deeply nested unknown preferences');
-    assert.equal(readFileSync(prefsPath, 'utf8'), persistedPrefs);
-    assert.deepEqual(await getUiPrefs(), { success: true, prefs: mergedPrefs });
-
-    writeFileSync(prefsPath, JSON.stringify({ skin: 'prism', prismVariant: 'bad', foo: 'bar' }), 'utf8');
-    assert.deepEqual(await getUiPrefs(), {
-      success: true,
-      prefs: { skin: 'prism', prismVariant: 'auto', motion: 'full' },
-    });
-    writeFileSync(prefsPath, '{not-json', 'utf8');
-    assert.deepEqual(await getUiPrefs(), { success: true, prefs: defaultPrefs });
+    const { testUiPrefs } = await import('./scripts/test-ui-prefs.mjs');
+    await testUiPrefs({ base, token, store: studio.uiPrefs, prefsPath, prefsDataDir });
 
     // 3. Unauthorized POST must return 401
     const rUnauth = await fetch(`${base}/api/workspace/register`, {

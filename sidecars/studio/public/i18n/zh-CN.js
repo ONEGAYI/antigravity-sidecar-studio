@@ -1,4 +1,8 @@
 window.WSI18n.register('zh-CN', {
+  'appearance.mdFontSize': 'Markdown 字体大小',
+  'preview.moreActions': '更多文件操作',
+  'preview.collapseChrome': '收起顶部工具栏（Alt+Z）',
+  'preview.expandChrome': '展开顶部工具栏（Alt+Z）',
   'appearance.alabaster': '暖雪花石',
   'appearance.alabasterDesc': 'Warm Alabaster',
   'appearance.charcoal': '暖炭灰',

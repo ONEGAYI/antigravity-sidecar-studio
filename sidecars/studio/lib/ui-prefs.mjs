@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 
 import { makeHttpError } from './security.mjs';
 
-export const DEFAULT_UI_PREFS = Object.freeze({ skin: 'default', prismVariant: 'auto', motion: 'full' });
+export const DEFAULT_UI_PREFS = Object.freeze({ skin: 'default', prismVariant: 'auto', motion: 'full', chromeCollapsed: false, mdFontSize: 14 });
 export const VALID_UI_SKINS = new Set(['default', 'prism']);
 export const VALID_PRISM_VARIANTS = new Set([
   'auto',
@@ -15,13 +15,15 @@ export const VALID_PRISM_VARIANTS = new Set([
   'warm-alabaster',
 ]);
 export const VALID_UI_MOTIONS = new Set(['full', 'reduced']);
-export const ALLOWED_UI_PREF_KEYS = new Set(['skin', 'prismVariant', 'motion']);
 
-const validValues = {
-  skin: VALID_UI_SKINS,
-  prismVariant: VALID_PRISM_VARIANTS,
-  motion: VALID_UI_MOTIONS,
+const validators = {
+  skin: value => VALID_UI_SKINS.has(value),
+  prismVariant: value => VALID_PRISM_VARIANTS.has(value),
+  motion: value => VALID_UI_MOTIONS.has(value),
+  chromeCollapsed: value => typeof value === 'boolean',
+  mdFontSize: value => Number.isInteger(value) && value >= 12 && value <= 24,
 };
+export const ALLOWED_UI_PREF_KEYS = new Set(Object.keys(validators));
 
 export function validateUiPrefsPatch(patch) {
   if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) {
@@ -37,7 +39,7 @@ export function validateUiPrefsPatch(patch) {
   const validated = {};
   for (const key of keys) {
     const value = patch[key];
-    if (typeof value !== 'string' || !validValues[key].has(value)) {
+    if (!validators[key](value)) {
       throw makeHttpError(400, `Invalid ${key} value`);
     }
     validated[key] = value;
@@ -52,10 +54,10 @@ export function normalizeStoredUiPrefs(raw) {
     if (prototype !== Object.prototype && prototype !== null) return { ...DEFAULT_UI_PREFS };
 
     const prefs = { ...DEFAULT_UI_PREFS };
-    for (const [key, allowedValues] of Object.entries(validValues)) {
+    for (const [key, isValid] of Object.entries(validators)) {
       if (!Object.hasOwn(raw, key)) continue;
       const value = raw[key];
-      if (allowedValues.has(value)) prefs[key] = value;
+      if (isValid(value)) prefs[key] = value;
     }
     return prefs;
   } catch {
