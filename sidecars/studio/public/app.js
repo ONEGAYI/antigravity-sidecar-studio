@@ -138,6 +138,7 @@
     { key: 'XLSX', label: 'SheetJS (xlsx)', route: '/vendor/xlsx.full.min.js', ready: () => typeof global.XLSX?.read === 'function' && Boolean(global.XLSX?.utils) },
     { key: 'marked', label: 'marked', route: '/vendor/marked.umd.js', ready: () => typeof global.marked?.parse === 'function' },
     { key: 'DOMPurify', label: 'DOMPurify', route: '/vendor/purify.min.js', ready: () => typeof global.DOMPurify?.sanitize === 'function' },
+    { key: 'katex', label: 'KaTeX', route: '/vendor/katex/katex.min.js', ready: () => typeof global.katex?.render === 'function' },
     { key: 'hljs', label: 'highlight.js', route: '/vendor/highlight.min.js', ready: () => Boolean(global.hljs) },
     { key: 'pdfjsLib', label: 'pdf.js', route: '/vendor/pdfjs/pdf.min.js', ready: () => typeof global.pdfjsLib?.getDocument === 'function' },
   ];
@@ -1751,7 +1752,9 @@
       hideQuoteFab();
       return;
     }
-    const text = sel.toString().trim();
+    const text = global.WSMarkdownMath?.extractSelectionText
+      ? global.WSMarkdownMath.extractSelectionText(sel, stage)
+      : sel.toString().trim();
     if (!text || !stage.contains(sel.anchorNode)) {
       hideQuoteFab();
       return;

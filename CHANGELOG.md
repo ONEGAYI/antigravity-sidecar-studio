@@ -4,6 +4,17 @@
 
 本文件记录 Sidecar Studio（`antigravity-sidecar-studio`）所有正式版本的主要变更。各版本离线整合包与 SHA-256 校验信息请前往对应的 [GitHub Releases](https://github.com/burnerous/antigravity-sidecar-studio/releases) 页面获取。
 
+## [v1.5.7](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.7) (2026-12-05)
+
+- **Markdown 离线 LaTeX 数学公式渲染（KaTeX，Issue #5）**：
+  - 集成纯 JS 离线 `katex`（含本地 CSS 与字体），支持 `$...$`、`$$...$$`、`\(...\)` 与 `\[...\]`，覆盖只读渲染、行内编辑（Live Edit，数学块自动使用等宽编辑框并保持源码字节/换行无损）与双栏实时预览三种模式，超宽公式支持容器内横向滚动。
+  - 内置行内 `$` 防误伤规则（跳过货币金额、环境变量、转义 `\$` 及行内/围栏代码块），仅作用于文档预览器，保持更新日志弹窗隔离。
+- **安全边界、降级与划词引用还原**：
+  - 采用独立 `marked` 实例输出占位节点，保持 `DOMPurify` 原有白名单零放宽；后置 `katex.render` 启用 `trust: false`、`throwOnError: false` 与 `maxSize: 10` / `maxExpand: 1000` 尺寸限幅。
+  - `/vendor/katex/katex.min.js`、`katex.min.css` 与 `/vendor/katex/fonts/` 纳入 `vendorReady` 健康检查与动态热恢复路由，前端缺失时优雅降级为原始公式文本。
+  - 划词引用通过私有 `WeakMap` 仅映射真实渲染公式，还原原始 `$...$` / `$$...$$` LaTeX 源码（消除 MathML 重复拼接并防御伪造 `data-ws-math-raw` 属性）。
+- **离线发版与测试工程**：新增 `markdown-math.js` 与 `test-markdown-math.mjs` 回归测试；`scripts/release.mjs` 打包离线整合包时自动裁剪测试期 `devDependencies`，避免额外体积膨胀。
+
 ## [v1.5.6](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.6) (2026-12-05)
 
 - **顶部工作栏紧凑化与一键平滑折叠（Issue #4）**：

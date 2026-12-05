@@ -4,6 +4,17 @@
 
 All notable changes to Sidecar Studio (`antigravity-sidecar-studio`) are documented here. Prebuilt offline archives and SHA-256 checksums for each release are available on [GitHub Releases](https://github.com/burnerous/antigravity-sidecar-studio/releases).
 
+## [v1.5.7](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.7) (2026-12-05)
+
+- **Offline LaTeX math rendering in Markdown preview (KaTeX, Issue #5)**:
+  - Bundled pure-JS offline `katex` (JS, CSS, and local fonts) supporting `$...$`, `$$...$$`, `\(...\)`, and `\[...\]` across **Rendered**, **Live Edit** (monospace block editor with lossless byte/EOL preservation), and **Split** modes, with horizontal scrolling for wide display equations.
+  - Added anti-false-positive guards for inline `$` (skipping currency amounts, env vars, escaped `\$`, and inline/fenced code) and isolated the math extensions from the Release Notes renderer.
+- **Security, graceful fallback & LaTeX-preserving quotes**:
+  - Uses an isolated `marked.Marked()` instance emitting placeholders through the unchanged `DOMPurify` policy (zero whitelist relaxation), followed by `katex.render` with `trust: false`, `throwOnError: false`, and `maxSize: 10` / `maxExpand: 1000`.
+  - Registered `/vendor/katex/katex.min.js`, `katex.min.css`, and `/vendor/katex/fonts/` in `vendorReady` checks and hot-restore routing, with graceful plain-text fallback if `katex` is missing.
+  - Quote selection uses a private `WeakMap` to restore genuine rendered formulas to their original `$...$` / `$$...$$` LaTeX source without MathML duplication or forged `data-ws-math-raw` spoofing.
+- **Packaging & tests**: Added `markdown-math.js` and `test-markdown-math.mjs`; updated `scripts/release.mjs` to run `npm prune --omit=dev` on the staged offline bundle so test-only `devDependencies` are excluded.
+
 ## [v1.5.6](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.6) (2026-12-05)
 
 - **Compact & smoothly collapsible header chrome (Issue #4)**:

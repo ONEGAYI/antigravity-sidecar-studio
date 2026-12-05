@@ -376,7 +376,7 @@ export function createStudioServer({
             else pipeFile({ start, end });
             return;
           }
-          if (dynamicVendorDirHandler && parsedUrl.pathname.startsWith('/vendor/pdfjs/')) {
+          if (dynamicVendorDirHandler && parsedUrl.pathname.startsWith('/vendor/')) {
             const vendorRes = dynamicVendorDirHandler(parsedUrl.pathname);
             if (vendorRes) {
               res.writeHead(vendorRes.status, {
@@ -1899,6 +1899,8 @@ async function runSelfTests() {
 
     const { testUiPrefs } = await import('./scripts/test-ui-prefs.mjs');
     await testUiPrefs({ base, token, store: studio.uiPrefs, prefsPath, prefsDataDir });
+    const { testMarkdownMath } = await import('./scripts/test-markdown-math.mjs');
+    await testMarkdownMath({ base });
 
     // 3. Unauthorized POST must return 401
     const rUnauth = await fetch(`${base}/api/workspace/register`, {
@@ -2819,6 +2821,11 @@ async function runSelfTests() {
 
     // 12. Degraded startup (missing node_modules) -> hot vendor restoration without server restart
     const degradedStudioDir = join(tmpRoot, 'degraded-studio');
+    const manifest = getVendorManifest(degradedStudioDir);
+    const missingVendorCount = manifest.vendorFiles.length + manifest.vendorDirs.length;
+    const katexFont = 'KaTeX_Main-Regular.woff2';
+    const katexFontRoute = `/vendor/katex/fonts/${katexFont}`;
+    const katexTraversal = '/vendor/katex/fonts/..%2F..%2Fpackage.json';
     cpSync(join(__dirname, 'public'), join(degradedStudioDir, 'public'), { recursive: true });
     const degradedStudio = createStudioServer({
       SidecarApp,
@@ -2830,8 +2837,8 @@ async function runSelfTests() {
     assert.ok(degradedStudio.staticInfo.missing.length > 0, 'Degraded startup must record missing vendor assets');
     assert.equal(
       degradedStudio.staticInfo.missingVendorDirs.length,
-      3,
-      'Degraded startup must record all 3 missing pdfjs vendor dirs'
+      4,
+      'Degraded startup must record the three pdfjs directories and the KaTeX font directory'
     );
     try {
       const degradedServer = await degradedStudio.app.run();
@@ -2841,8 +2848,11 @@ async function runSelfTests() {
       assert.equal(rDegHealthBefore.status, 200);
       const degHealthBefore = await rDegHealthBefore.json();
       assert.equal(degHealthBefore.vendorReady, false);
-      assert.equal(degHealthBefore.missingVendorCount, 15);
-      assert.equal(degHealthBefore.missingVendorAssets.length, 15);
+      assert.equal(degHealthBefore.missingVendorCount, missingVendorCount);
+      assert.deepEqual(degHealthBefore.missingVendorAssets, [
+        ...manifest.vendorFiles.map(([route]) => route),
+        ...manifest.vendorDirs.map(([prefix]) => prefix),
+      ]);
       for (const route of degHealthBefore.missingVendorAssets) {
         assert.ok(route.startsWith('/vendor/'), `missingVendorAssets must only expose logical route: ${route}`);
         assert.equal(route.includes('\\'), false, 'missingVendorAssets must not expose Windows paths');
@@ -2852,6 +2862,9 @@ async function runSelfTests() {
         '/vendor/docx-preview.min.js',
         '/vendor/jszip.min.js',
         '/vendor/pdfjs/cmaps/Adobe-GB1-UCS2.bcmap',
+        '/vendor/katex/katex.min.js',
+        '/vendor/katex/katex.min.css',
+        katexFontRoute,
       ]) {
         const res = await fetch(`${degradedBase}${route}`);
         assert.equal(res.status, 503, `Missing vendor route ${route} must return 503 before restore`);
@@ -2861,13 +2874,13 @@ async function runSelfTests() {
       for (const badPath of [
         '/vendor/pdfjs/cmaps/..%2F..%2Fpackage.json',
         '/vendor/pdfjs/cmaps/..%5C..%5Cpackage.json',
+        katexTraversal,
       ]) {
         const res = await fetch(`${degradedBase}${badPath}`);
         assert.equal(res.status, 400, `Path traversal must be rejected: ${badPath}`);
       }
 
       // Populate vendor files on disk WITHOUT restarting degradedStudio
-      const manifest = getVendorManifest(degradedStudioDir);
       for (const [route, diskPath] of manifest.vendorFiles) {
         mkdirSync(dirname(diskPath), { recursive: true });
         const content = route.endsWith('.js')
@@ -2883,6 +2896,9 @@ async function runSelfTests() {
       writeFileSync(join(manifest.vendorDirs[1][1], 'FoxitFixed.pfb'), Buffer.from('pfb'));
       mkdirSync(manifest.vendorDirs[2][1], { recursive: true });
       writeFileSync(join(manifest.vendorDirs[2][1], 'annotation-note.svg'), '<svg/>', 'utf8');
+      mkdirSync(manifest.vendorDirs[3][1], { recursive: true });
+      const fontBytes = Buffer.from('wOF2');
+      writeFileSync(join(manifest.vendorDirs[3][1], katexFont), fontBytes);
 
       const rDocxVendor = await fetch(`${degradedBase}/vendor/docx-preview.min.js`);
       assert.equal(rDocxVendor.status, 200, 'Restored vendor bundle must serve 200 without restart');
@@ -2908,6 +2924,12 @@ async function runSelfTests() {
 
       const rTraversalAfter = await fetch(`${degradedBase}/vendor/pdfjs/cmaps/..%2Fpackage.json`);
       assert.equal(rTraversalAfter.status, 400);
+
+      const rKatexFont = await fetch(`${degradedBase}${katexFontRoute}`);
+      assert.equal(rKatexFont.status, 200, 'Restored KaTeX font must serve 200 without restart');
+      assert.equal(rKatexFont.headers.get('content-type'), 'font/woff2');
+      assert.deepEqual(Buffer.from(await rKatexFont.arrayBuffer()), fontBytes);
+      assert.equal((await fetch(`${degradedBase}${katexTraversal}`)).status, 400);
 
       const rDegHealthAfter = await fetch(`${degradedBase}/api/health`);
       assert.equal(rDegHealthAfter.status, 200);

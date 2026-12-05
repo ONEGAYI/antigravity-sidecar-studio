@@ -429,6 +429,7 @@ async function main() {
       recursive: true,
       filter: (src) => !/(?:^|[\\/])(\.DS_Store|Thumbs\.db|Desktop\.ini|cache|\.cache|tmp)$/i.test(src),
     });
+    runNpm(['prune', '--omit=dev'], { cwd: join(stagePlugin, 'sidecars', 'studio') });
 
     const zipStats = createCrossPlatformZip(stageParent, 'antigravity-sidecar-studio', zipPath);
     const zipBytes = statSync(zipPath).size;

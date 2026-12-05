@@ -6,7 +6,7 @@
   const { apiFetch, createHttpError, escapeHtml } = global.WSShared;
 
   function lexMarkdownBlocks(source) {
-    const marked = global.marked;
+    const marked = global.WSMarkdownMath?.getMarkdownEngine?.(global.marked) || global.marked;
     if (!marked?.lexer) return null;
 
     const spans = [];
@@ -342,7 +342,7 @@
     }
 
     function renderMarkdownInto(article, sourceText = text, { token, renderer } = {}) {
-      const marked = global.marked;
+      const marked = global.WSMarkdownMath?.getMarkdownEngine?.(global.marked) || global.marked;
       if (typeof marked?.parse !== 'function' || typeof global.DOMPurify?.sanitize !== 'function') {
         const err = new Error(t('text.vendor'));
         err.code = 'VENDOR_MISSING';
@@ -421,6 +421,7 @@
         }
       }
 
+      global.WSMarkdownMath?.renderMathInFragment?.(frag);
       article.innerHTML = '';
       article.appendChild(frag);
     }
@@ -679,7 +680,7 @@
         const ta = document.createElement('textarea');
         ta.className = 'ws-md-block-editor';
         if (block.type === 'heading') ta.classList.add(`is-heading-${block.depth}`);
-        if (block.type === 'code') ta.classList.add('is-code');
+        if (block.type === 'code' || block.type === 'mathBlock') ta.classList.add('is-code');
         if (block.type === 'blockquote') ta.classList.add('is-quote');
         ta.rows = 1;
         ta.spellcheck = false;
