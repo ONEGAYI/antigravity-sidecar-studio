@@ -243,6 +243,7 @@ export async function runUpdaterAndPrefsProperties(baseSeed) {
           prismVariant: Arb.elements([...VALID_PRISM_VARIANTS, 'bad']),
           motion: Arb.elements([...VALID_UI_MOTIONS, 'turbo']),
           chromeCollapsed: Arb.elements([true, false, 'true', 1]),
+          treeCollapsed: Arb.elements([true, false, 'true', 1, null, undefined]),
           mdFontSize: Arb.elements([11, 12, 14, 24, 25, 14.5, '14']),
         })
       ),
@@ -254,6 +255,7 @@ export async function runUpdaterAndPrefsProperties(baseSeed) {
         assert.ok(VALID_PRISM_VARIANTS.has(n1.prismVariant));
         assert.ok(VALID_UI_MOTIONS.has(n1.motion));
         assert.equal(typeof n1.chromeCollapsed, 'boolean');
+        assert.equal(n1.treeCollapsed, raw?.treeCollapsed === true);
         assert.ok(Number.isInteger(n1.mdFontSize) && n1.mdFontSize >= 12 && n1.mdFontSize <= 24);
       },
       { runs: 300 }
@@ -268,12 +270,17 @@ export async function runUpdaterAndPrefsProperties(baseSeed) {
         { mdFontSize: 25 },
         { mdFontSize: 14.2 },
         { chromeCollapsed: 'true' },
+        { treeCollapsed: 'true' },
+        { treeCollapsed: 1 },
+        { treeCollapsed: null },
         { skin: 'unknown' },
         [],
         null,
       ]),
       (badPatch) => {
-        assert.throws(() => validateUiPrefsPatch(badPatch), (e) => e.status === 400);
+        assert.throws(() => validateUiPrefsPatch(badPatch), (e) =>
+          e.status === 400 && (!Object.hasOwn(badPatch ?? {}, 'treeCollapsed') || e.message === 'Invalid treeCollapsed value')
+        );
         assert.equal(({}).polluted, undefined);
       },
       { runs: 60 }

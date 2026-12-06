@@ -4,6 +4,14 @@
 
 本文件记录 Sidecar Studio（`antigravity-sidecar-studio`）所有正式版本的主要变更。各版本离线整合包与 SHA-256 校验信息请前往对应的 [GitHub Releases](https://github.com/burnerous/antigravity-sidecar-studio/releases) 页面获取。
 
+## [v1.5.10](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.10) (2026-12-06)
+
+- **记住文件树展开/收起状态（Issue #6）**：
+  - 新增宽屏（`>= 520px`）文件树折叠偏好 `treeCollapsed`（默认 `false`），通过 `localStorage` 与后端 `/api/ui/prefs`（`ui-prefs.json`）双层持久化，跨标签打开、重新加载面板及动态端口变更均不丢失。
+  - **窄屏抽屉解耦与跨断点同步**：窄屏（`< 520px`）下文件树以覆盖式抽屉运行，启动始终收起防遮屏，且窄屏内切换/点选文件/点遮罩不覆写宽屏偏好；监听 `matchMedia('(max-width: 519px)')` 变化，拖窄自动收起抽屉、拉宽自动恢复已记忆的宽屏偏好。
+  - **定位临时展开与首屏防闪烁**：「在文件树中定位」仅当前会话临时展开而不改写长期偏好；`<head>` 同步预置折叠态并在首次服务端回填时采用无过渡 snap + 竞态保护，避免闪烁与覆盖抢先操作，同时确保切换皮肤/字号不误收起临时展开的文件树。
+  - **测试与文档**：补齐 `test-ui-prefs.mjs`、`prop-updater-and-prefs.mjs` 及 JSDOM 端到端回归测试 `test-tree-collapse.mjs`，并新增决策记录 [decisions-tree-collapse-persistence.md](./docs/decisions-tree-collapse-persistence.md)。
+
 ## [v1.5.9](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.9) (2026-12-05)
 
 - **底层安全与隐式不变量加固**：

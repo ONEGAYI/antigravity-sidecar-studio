@@ -51,11 +51,12 @@
   const VALID_SKINS = new Set(['default', 'prism']);
   const VALID_PRISM_VARIANTS = new Set(['auto', 'obsidian-dark', 'warm-charcoal', 'daylight-crystal', 'warm-alabaster']);
   const VALID_MOTIONS = new Set(['full', 'reduced']);
-  const DEFAULT_APPEARANCE = { skin: 'default', prismVariant: 'auto', motion: 'full', chromeCollapsed: false, mdFontSize: 14 };
+  const DEFAULT_APPEARANCE = { skin: 'default', prismVariant: 'auto', motion: 'full', chromeCollapsed: false, treeCollapsed: false, mdFontSize: 14 };
 
   function normalizeAppearance(raw) {
     return {
       chromeCollapsed: raw?.chromeCollapsed === true,
+      treeCollapsed: raw?.treeCollapsed === true,
       mdFontSize: global.WSCompactChrome.validMdFontSize(raw?.mdFontSize) ? raw.mdFontSize : DEFAULT_APPEARANCE.mdFontSize,
       skin: VALID_SKINS.has(raw?.skin) ? raw.skin : DEFAULT_APPEARANCE.skin,
       prismVariant: VALID_PRISM_VARIANTS.has(raw?.prismVariant) ? raw.prismVariant : DEFAULT_APPEARANCE.prismVariant,
@@ -404,6 +405,7 @@
   // ---------- Appearance Preferences ----------
   let appearanceSave = Promise.resolve();
   let appearanceBeforeHydration = {};
+  let treeTouchedBeforeHydration = false;
 
   function saveStoredAppearance() {
     try {
@@ -435,6 +437,9 @@
       state.appearance = normalizeAppearance({ ...state.appearance, ...data.prefs, ...appearanceBeforeHydration });
       applyAppearanceToDom();
       saveStoredAppearance();
+      if (!isNarrowViewport() && !treeTouchedBeforeHydration) {
+        setTreeCollapsed(state.appearance.treeCollapsed, { snap: true });
+      }
     } catch {} finally {
       appearanceBeforeHydration = null;
     }
@@ -562,25 +567,54 @@
   $('tabWorkbench').addEventListener('click', () => switchMode('workbench'));
   $('tabTrajectory').addEventListener('click', () => switchMode('trajectory'));
 
-  function setTreeCollapsed(collapsed) {
-    $('workbenchPane').classList.toggle('is-tree-collapsed', collapsed);
-    $('toggleTreeBtn').classList.toggle('is-active', !collapsed);
-    $('toggleTreeBtn')?.setAttribute('aria-expanded', String(!collapsed));
+  const narrowTreeMql = global.matchMedia?.('(max-width: 519px)');
+
+  function isNarrowViewport() {
+    return narrowTreeMql?.matches ?? (global.innerWidth < 520);
+  }
+
+  function setTreeCollapsed(collapsed, { snap = false } = {}) {
+    const workbench = $('workbenchPane');
+    if (snap) workbench.classList.add('is-tree-snapping');
+    workbench.classList.toggle('is-tree-collapsed', collapsed);
+    const toggle = $('toggleTreeBtn');
+    toggle.classList.toggle('is-active', !collapsed);
+    toggle.setAttribute('aria-expanded', String(!collapsed));
     const treePane = $('treePane');
     if (treePane) {
       treePane.inert = Boolean(collapsed);
       treePane.setAttribute('aria-hidden', String(Boolean(collapsed)));
     }
     $('paneSplitter')?.setAttribute('aria-hidden', String(Boolean(collapsed)));
+    if (snap) {
+      void workbench.offsetWidth;
+      workbench.classList.remove('is-tree-snapping');
+    }
   }
 
-  setTreeCollapsed(global.innerWidth < 520);
+  function snapTreeForViewport() {
+    setTreeCollapsed(isNarrowViewport() ? true : Boolean(state.appearance.treeCollapsed), { snap: true });
+  }
 
-  $('toggleTreeBtn').addEventListener('click', () => {
+  snapTreeForViewport();
+  delete document.documentElement.dataset.treeInitCollapsed;
+
+  if (narrowTreeMql?.addEventListener) narrowTreeMql.addEventListener('change', snapTreeForViewport);
+  else narrowTreeMql?.addListener?.(snapTreeForViewport);
+  global.addEventListener('pagehide', () => {
+    if (narrowTreeMql?.removeEventListener) narrowTreeMql.removeEventListener('change', snapTreeForViewport);
+    else narrowTreeMql?.removeListener?.(snapTreeForViewport);
+  }, { once: true });
+
+  function toggleTree() {
     if (state.mode !== 'workbench') switchMode('workbench');
     const next = !$('workbenchPane').classList.contains('is-tree-collapsed');
+    if (appearanceBeforeHydration) treeTouchedBeforeHydration = true;
     setTreeCollapsed(next);
-  });
+    if (!isNarrowViewport()) setAppearance({ treeCollapsed: next });
+  }
+
+  $('toggleTreeBtn').addEventListener('click', toggleTree);
   global.addEventListener('keydown', (e) => {
     if (document.querySelector('dialog[open]')) return;
     if (e.key === 'Escape' && state.updateModalOpen) {
@@ -600,9 +634,7 @@
     }
     if ((e.ctrlKey || e.metaKey) && e.key === '\\') {
       e.preventDefault();
-      if (state.mode !== 'workbench') switchMode('workbench');
-      const next = !$('workbenchPane').classList.contains('is-tree-collapsed');
-      setTreeCollapsed(next);
+      toggleTree();
     }
   });
   $('drawerBackdrop').addEventListener('click', () => setTreeCollapsed(true));
@@ -721,7 +753,7 @@
         renderTree();
       } else {
         await openFilePreview(item);
-        if (global.innerWidth < 520) {
+        if (isNarrowViewport()) {
           setTreeCollapsed(true);
         }
       }
@@ -1637,6 +1669,7 @@
     if (!targetKey) return;
 
     switchMode('workbench');
+    if (appearanceBeforeHydration) treeTouchedBeforeHydration = true;
     setTreeCollapsed(false);
 
     const matchedRoot = findContainingRoot(file.path);

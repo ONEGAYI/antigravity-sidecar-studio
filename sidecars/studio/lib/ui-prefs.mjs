@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 
 import { makeHttpError } from './security.mjs';
 
-export const DEFAULT_UI_PREFS = Object.freeze({ skin: 'default', prismVariant: 'auto', motion: 'full', chromeCollapsed: false, mdFontSize: 14 });
+export const DEFAULT_UI_PREFS = Object.freeze({ skin: 'default', prismVariant: 'auto', motion: 'full', chromeCollapsed: false, treeCollapsed: false, mdFontSize: 14 });
 export const VALID_UI_SKINS = new Set(['default', 'prism']);
 export const VALID_PRISM_VARIANTS = new Set([
   'auto',
@@ -21,6 +21,7 @@ const validators = {
   prismVariant: value => VALID_PRISM_VARIANTS.has(value),
   motion: value => VALID_UI_MOTIONS.has(value),
   chromeCollapsed: value => typeof value === 'boolean',
+  treeCollapsed: value => typeof value === 'boolean',
   mdFontSize: value => Number.isInteger(value) && value >= 12 && value <= 24,
 };
 export const ALLOWED_UI_PREF_KEYS = new Set(Object.keys(validators));

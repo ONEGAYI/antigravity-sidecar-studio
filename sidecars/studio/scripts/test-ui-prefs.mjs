@@ -20,12 +20,12 @@ export async function testUiPrefs({ base, token, store, prefsPath, prefsDataDir 
       body,
     });
   const postUiPrefs = (patch, auth = true) => postUiPrefsJson(JSON.stringify(patch), auth);
-  const defaultPrefs = { skin: 'default', prismVariant: 'auto', motion: 'full', chromeCollapsed: false, mdFontSize: 14 };
+  const defaultPrefs = { skin: 'default', prismVariant: 'auto', motion: 'full', chromeCollapsed: false, treeCollapsed: false, mdFontSize: 14 };
   assert.deepEqual(await getUiPrefs(), { success: true, prefs: defaultPrefs });
   assert.equal(store.getFilePath(), prefsPath, 'UI preferences stay inside the test root');
   assert.equal(existsSync(prefsPath), false, 'reading defaults does not create a file');
 
-  const customPrefs = { skin: 'prism', prismVariant: 'warm-charcoal', motion: 'reduced', chromeCollapsed: true, mdFontSize: 24 };
+  const customPrefs = { skin: 'prism', prismVariant: 'warm-charcoal', motion: 'reduced', chromeCollapsed: true, treeCollapsed: true, mdFontSize: 24 };
   const prefsUnauth = await postUiPrefs(customPrefs, false);
   assert.equal(prefsUnauth.status, 401, 'POST UI preferences requires a token');
   assert.equal(existsSync(prefsPath), false, 'unauthorized POST does not create a file');
@@ -45,12 +45,17 @@ export async function testUiPrefs({ base, token, store, prefsPath, prefsDataDir 
   const mergedPrefs = { ...expandedPrefs, mdFontSize: 12 };
   assert.equal(partialPrefs.status, 200, 'POST partial UI preferences');
   assert.deepEqual(await partialPrefs.json(), { success: true, prefs: mergedPrefs });
+  const treeExpanded = await postUiPrefs({ treeCollapsed: false });
+  const finalPrefs = { ...mergedPrefs, treeCollapsed: false };
+  assert.equal(treeExpanded.status, 200, 'POST tree expansion');
+  assert.deepEqual(await treeExpanded.json(), { success: true, prefs: finalPrefs });
   const persistedPrefs = readFileSync(prefsPath, 'utf8');
-  assert.deepEqual(JSON.parse(persistedPrefs), mergedPrefs);
+  assert.deepEqual(JSON.parse(persistedPrefs), finalPrefs);
 
-  assert.deepEqual(new UiPrefsStore({ dataDir: prefsDataDir }).load(), mergedPrefs);
+  assert.deepEqual(new UiPrefsStore({ dataDir: prefsDataDir }).load(), finalPrefs);
   const invalidPrefs = [
     ...[0, 1, 'false', null, {}].map(chromeCollapsed => [{ chromeCollapsed }, 'Invalid chromeCollapsed value']),
+    ...[0, 1, 'false', 'true', null, {}, []].map(treeCollapsed => [{ mdFontSize: 14, treeCollapsed }, 'Invalid treeCollapsed value']),
     ...[11, 25, 13.5, '14', null, true].map(mdFontSize => [{ chromeCollapsed: true, mdFontSize }, 'Invalid mdFontSize value']),
     [{ skin: 'neon' }, 'Invalid skin value'],
     [{ prismVariant: 'bad' }, 'Invalid prismVariant value'],
@@ -70,9 +75,9 @@ export async function testUiPrefs({ base, token, store, prefsPath, prefsDataDir 
   const deepPrefs = await postUiPrefsJson(`{"foo":${'['.repeat(12_000)}null${']'.repeat(12_000)}}`);
   assert.equal(deepPrefs.status, 400, 'rejects deeply nested unknown preferences');
   assert.equal(readFileSync(prefsPath, 'utf8'), persistedPrefs);
-  assert.deepEqual(await getUiPrefs(), { success: true, prefs: mergedPrefs });
+  assert.deepEqual(await getUiPrefs(), { success: true, prefs: finalPrefs });
 
-  writeFileSync(prefsPath, JSON.stringify({ skin: 'prism', prismVariant: 'bad', chromeCollapsed: 'false', mdFontSize: 21, foo: 'bar' }), 'utf8');
+  writeFileSync(prefsPath, JSON.stringify({ skin: 'prism', prismVariant: 'bad', chromeCollapsed: 'false', treeCollapsed: 'true', mdFontSize: 21, foo: 'bar' }), 'utf8');
   assert.deepEqual(await getUiPrefs(), {
     success: true,
     prefs: { ...defaultPrefs, skin: 'prism', mdFontSize: 21 },

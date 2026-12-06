@@ -52,6 +52,9 @@
         stored = JSON.parse(window.localStorage.getItem('ws-studio-appearance') || 'null');
       } catch (_) {}
 
+      if (window.innerWidth < 520 || (stored && stored.treeCollapsed === true)) {
+        docEl.dataset.treeInitCollapsed = 'true';
+      }
       var size = stored && stored.mdFontSize;
       docEl.style.setProperty('--ws-md-font-size', (Number.isInteger(size) && size >= 12 && size <= 24 ? size : 14) + 'px');
       var validSkins = ['default', 'prism'];

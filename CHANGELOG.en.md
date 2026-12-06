@@ -4,6 +4,14 @@
 
 All notable changes to Sidecar Studio (`antigravity-sidecar-studio`) are documented here. Prebuilt offline archives and SHA-256 checksums for each release are available on [GitHub Releases](https://github.com/burnerous/antigravity-sidecar-studio/releases).
 
+## [v1.5.10](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.10) (2026-12-06)
+
+- **Persist file tree expand/collapse state (Issue #6)**:
+  - Added the wide-screen (`>= 520px`) `treeCollapsed` preference (default `false`) persisted across both `localStorage` and `/api/ui/prefs` (`ui-prefs.json`), surviving deep-link file opens, panel reloads, and dynamic port changes.
+  - **Narrow drawer decoupling & breakpoint sync**: Narrow viewports (`< 520px`) always boot with the overlay drawer collapsed, and drawer toggles, file clicks, or backdrop clicks never overwrite the persisted wide-screen preference; listening to `matchMedia('(max-width: 519px)')` automatically collapses on wide-to-narrow resize and restores the saved preference on narrow-to-wide resize.
+  - **Temporary reveal & zero-FOUC hydration**: **Locate File** (`revealFileInTree`) temporarily expands the tree for the current session without modifying persisted preferences; `<head>` pre-applies the initial collapsed state with transitionless snapping and hydration race protection, while isolating `applyAppearanceToDom()` from tree collapse state.
+  - **Tests & docs**: Expanded `test-ui-prefs.mjs` and `prop-updater-and-prefs.mjs`, added JSDOM regression suite `test-tree-collapse.mjs`, and documented design decisions in [decisions-tree-collapse-persistence.md](./docs/decisions-tree-collapse-persistence.md).
+
 ## [v1.5.9](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.9) (2026-12-05)
 
 - **Security & Implicit Invariant Hardening**:

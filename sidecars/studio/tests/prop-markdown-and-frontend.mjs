@@ -7,6 +7,7 @@ import { JSDOM } from 'jsdom';
 
 import { classifyFile } from '../lib/workspace.mjs';
 import { Arb, createSuiteRunner } from './pbt-engine.mjs';
+import { testTreeCollapse } from './test-tree-collapse.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const STUDIO_DIR = resolve(__dirname, '..');
@@ -38,6 +39,7 @@ function loadDeepLinkParser(classifyClientExt) {
 }
 
 export async function runMarkdownAndFrontendProperties(baseSeed) {
+  await testTreeCollapse();
   const suite = createSuiteRunner('markdown-and-frontend', baseSeed);
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
     url: 'http://127.0.0.1/',
