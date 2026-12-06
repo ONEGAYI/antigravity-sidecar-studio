@@ -2263,6 +2263,8 @@ async function runSelfTests() {
     const rCacheOk = await fetch(`${base}/api/doc/cache-pdf?key=${dummyKey}`);
     assert.equal(rCacheOk.status, 200);
     assert.equal(rCacheOk.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(rCacheOk.headers.get('content-disposition'), 'attachment');
+    assert.equal(rCacheOk.headers.get('content-security-policy'), "default-src 'none'; sandbox");
     // Unregister wsDir2 -> cache PDF for wsDir2 must now return 403
     await fetch(`${base}/api/workspace/register`, {
       method: 'POST',

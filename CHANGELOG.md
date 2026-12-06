@@ -10,7 +10,7 @@
   - 新增宽屏（`>= 520px`）文件树折叠偏好 `treeCollapsed`（默认 `false`），通过 `localStorage` 与后端 `/api/ui/prefs`（`ui-prefs.json`）双层持久化，跨标签打开、重新加载面板及动态端口变更均不丢失。
   - **窄屏抽屉解耦与跨断点同步**：窄屏（`< 520px`）下文件树以覆盖式抽屉运行，启动始终收起防遮屏，且窄屏内切换/点选文件/点遮罩不覆写宽屏偏好；监听 `matchMedia('(max-width: 519px)')` 变化，拖窄自动收起抽屉、拉宽自动恢复已记忆的宽屏偏好。
   - **定位临时展开与首屏防闪烁**：「在文件树中定位」仅当前会话临时展开而不改写长期偏好；`<head>` 同步预置折叠态并在首次服务端回填时采用无过渡 snap + 竞态保护，避免闪烁与覆盖抢先操作，同时确保切换皮肤/字号不误收起临时展开的文件树。
-  - **测试与文档**：补齐 `test-ui-prefs.mjs`、`prop-updater-and-prefs.mjs` 及 JSDOM 端到端回归测试 `test-tree-collapse.mjs`，并新增决策记录 [decisions-tree-collapse-persistence.md](./docs/decisions-tree-collapse-persistence.md)。
+  - **测试与文档**：补齐 `test-ui-prefs.mjs`、`prop-updater-and-prefs.mjs` 及 JSDOM 端到端回归测试 `test-tree-collapse.mjs`，并固化 Issue #6 的折叠持久化设计约束。
 
 ## [v1.5.9](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.9) (2026-12-05)
 
@@ -22,7 +22,7 @@
   - `transcript.mjs`：`extractProducedDocs` 与 `readTranscriptSteps` 引入请求级路径/元数据记忆化缓存（`resolvedCache` / `metaCache`），`readFullTranscriptStep` 引入字节偏移 LRU 索引并保留 `> 32 MiB` 流式回退；`getCachedTranscriptObjects` 改为单 FD 读取与 LRU 淘汰。
   - `workspace.mjs` & `markdown-math.js`：`searchWorkspace` 采用索引队列、非符号链接先算分再按需 `lstatSync` 及复用 `Intl.Collator`；`markdown-math.js` 对未闭合定界符按段落/换行限界，消除病理输入下的 $O(N^2)$ 回溯。
 - **属性测试工程与发版门禁**：
-  - 新增零依赖属性测试引擎（`sidecars/studio/tests/pbt-engine.mjs`）与 4 套属性回归套件（覆盖 `v1.0.0`–`v1.5.8` 历史缺陷与隐式不变量，支持 `npm run test:prop` 与 `npm run bench`），并输出形式化不变量证明与反例报告 [INVARIANTS_AND_PROOFS.md](./docs/INVARIANTS_AND_PROOFS.md)。
+  - 新增零依赖属性测试引擎（`sidecars/studio/tests/pbt-engine.mjs`）与 4 套属性回归套件（覆盖 `v1.0.0`–`v1.5.8` 历史缺陷与隐式不变量，支持 `npm run test:prop` 与 `npm run bench`），全面覆盖隐式不变量与反例回归。
   - 将 `npm run test:prop` 接入 `scripts/release.mjs` 发版门禁，同时打包离线整合包时自动排除 `sidecars/studio/tests/`。
 
 ## [v1.5.8](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.8) (2026-12-05)

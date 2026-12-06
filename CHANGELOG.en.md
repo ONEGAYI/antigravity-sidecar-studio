@@ -10,7 +10,7 @@ All notable changes to Sidecar Studio (`antigravity-sidecar-studio`) are documen
   - Added the wide-screen (`>= 520px`) `treeCollapsed` preference (default `false`) persisted across both `localStorage` and `/api/ui/prefs` (`ui-prefs.json`), surviving deep-link file opens, panel reloads, and dynamic port changes.
   - **Narrow drawer decoupling & breakpoint sync**: Narrow viewports (`< 520px`) always boot with the overlay drawer collapsed, and drawer toggles, file clicks, or backdrop clicks never overwrite the persisted wide-screen preference; listening to `matchMedia('(max-width: 519px)')` automatically collapses on wide-to-narrow resize and restores the saved preference on narrow-to-wide resize.
   - **Temporary reveal & zero-FOUC hydration**: **Locate File** (`revealFileInTree`) temporarily expands the tree for the current session without modifying persisted preferences; `<head>` pre-applies the initial collapsed state with transitionless snapping and hydration race protection, while isolating `applyAppearanceToDom()` from tree collapse state.
-  - **Tests & docs**: Expanded `test-ui-prefs.mjs` and `prop-updater-and-prefs.mjs`, added JSDOM regression suite `test-tree-collapse.mjs`, and documented design decisions in [decisions-tree-collapse-persistence.md](./docs/decisions-tree-collapse-persistence.md).
+  - **Tests & docs**: Expanded `test-ui-prefs.mjs` and `prop-updater-and-prefs.mjs`, and added JSDOM regression suite `test-tree-collapse.mjs` covering the Issue #6 collapse-persistence invariants.
 
 ## [v1.5.9](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.9) (2026-12-05)
 
@@ -22,7 +22,7 @@ All notable changes to Sidecar Studio (`antigravity-sidecar-studio`) are documen
   - `transcript.mjs`: Added per-request `resolvedCache` / `metaCache` memoization in `extractProducedDocs` and `readTranscriptSteps`, added byte-offset LRU indexing for `readFullTranscriptStep` (with automatic streaming fallback above `32 MiB`), and switched `getCachedTranscriptObjects` to single-FD reads with LRU eviction.
   - `workspace.mjs` & `markdown-math.js`: Optimized `searchWorkspace` with an indexed queue, deferred `lstatSync` on non-symlinks, and a shared `Intl.Collator`; bounded `findClosingDelimiter` scans to line/paragraph limits to eliminate quadratic backtracking on unclosed delimiters.
 - **Property-Based Testing & Release Gate**:
-  - Added a zero-dependency property-based testing engine (`sidecars/studio/tests/pbt-engine.mjs`) and 4 regression suites covering `v1.0.0`–`v1.5.8` fixes (`npm run test:prop` and `npm run bench`), documented in [INVARIANTS_AND_PROOFS.md](./docs/INVARIANTS_AND_PROOFS.md).
+  - Added a zero-dependency property-based testing engine (`sidecars/studio/tests/pbt-engine.mjs`) and 4 regression suites covering `v1.0.0`–`v1.5.8` fixes (`npm run test:prop` and `npm run bench`).
   - Integrated `npm run test:prop` into `scripts/release.mjs` and excluded `sidecars/studio/tests/` from staged offline release archives.
 
 ## [v1.5.8](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.5.8) (2026-12-05)

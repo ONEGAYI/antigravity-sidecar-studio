@@ -302,10 +302,14 @@ export async function runMarkdownAndFrontendProperties(baseSeed) {
       { runs: 250 }
     );
 
-    // 10. Sandboxed iframe static invariant: no window.confirm / alert / prompt in public/**/*.js
+    // 10. Sandboxed iframe static invariant: no confirm / alert / prompt in public/**/*.js
     for (const jsFile of listJsFiles(PUBLIC_DIR)) {
       const code = readFileSync(jsFile, 'utf8');
-      assert.doesNotMatch(code, /\bwindow\.(?:confirm|alert|prompt)\s*\(/, `Forbidden dialog in ${jsFile}`);
+      assert.doesNotMatch(
+        code,
+        /\b(?:window|globalThis)\.(?:confirm|alert|prompt)\s*\(|(?<![.\w$])(?:confirm|alert|prompt)\s*\(/,
+        `Forbidden dialog in ${jsFile} (sandboxed iframe blocks native dialogs; use inline UI confirmation instead)`
+      );
     }
   } finally {
     dom.window.close();
