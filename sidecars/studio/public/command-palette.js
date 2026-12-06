@@ -513,7 +513,7 @@
       btn.className = 'ws-chip-btn v2-cmd-trigger';
       btn.title = `${t('palette.buttonTitle')} (${MOD}K)`;
       btn.setAttribute('aria-label', btn.title);
-      btn.innerHTML = `${icon('ui-command', 12)}<kbd class="v2-kbd-inline">${MOD}K</kbd>`;
+      btn.innerHTML = `${icon('ui-search', 13)}<kbd class="v2-kbd-inline">${MOD}K</kbd>`;
       btn.addEventListener('click', () => openPalette('quick'));
       topRight.insertBefore(btn, $('appearanceBtn') || topRight.firstChild);
     }

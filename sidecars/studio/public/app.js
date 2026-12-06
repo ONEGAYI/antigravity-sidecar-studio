@@ -2515,12 +2515,11 @@
     motionClose($('treeContextMenu'));
     motionClose($('tabContextMenu'));
     state.openTabsFilterQuery = '';
-    const inputEl = $('openTabsFilterInput');
-    if (inputEl) inputEl.value = '';
     motionOpen(pop);
     btn.setAttribute('aria-expanded', 'true');
     renderOpenTabsPopoverList();
-    inputEl?.focus();
+    const listEl = $('openTabsPopoverList');
+    (listEl?.querySelector('.ws-tabs-popover-item.is-active') || listEl?.querySelector('.ws-tabs-popover-item'))?.focus?.();
   }
 
   function showTabContextMenu(x, y, doc) {
@@ -2694,22 +2693,11 @@
     toggleOpenTabsPopover();
   });
 
-  $('openTabsFilterInput')?.addEventListener('input', (e) => {
-    state.openTabsFilterQuery = e.target.value;
-    renderOpenTabsPopoverList();
-  });
-
-  $('openTabsFilterInput')?.addEventListener('keydown', (e) => {
+  $('openTabsPopover')?.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       e.preventDefault();
       closeOpenTabsPopover();
       $('openTabsPickerBtn')?.focus();
-    } else if (e.key === 'Enter') {
-      const firstItem = $('openTabsPopoverList')?.querySelector('.ws-tabs-popover-item');
-      if (firstItem) {
-        e.preventDefault();
-        firstItem.click();
-      }
     }
   });
 
