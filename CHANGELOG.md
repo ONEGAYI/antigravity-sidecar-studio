@@ -4,7 +4,7 @@
 
 本文件记录 Sidecar Studio（`antigravity-sidecar-studio`）所有正式版本的主要变更。各版本离线整合包与 SHA-256 校验信息请前往对应的 [GitHub Releases](https://github.com/burnerous/antigravity-sidecar-studio/releases) 页面获取。
 
-## [v2.0.0](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v2.0.0) (2026-12-06)
+## [v1.6.0](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.6.0) (2026-12-06)
 
 - **编辑冲突防护与离线版本对比（Diff Review）**：
   - 修复脏编辑状态下外部变更轮询覆写保存基准版本的问题：将 `loadedBaseVersion` / `loadedBaseMtimeMs` 与 `observedDiskVersion` / `observedDiskMtimeMs` 严格分离，避免并发修改时静默覆盖。
@@ -16,7 +16,7 @@
 - **可跳转锚点批注（Anchored Review Notes）**：
   - 「待发批注」升级为按工作区根与会话隔离持久化（`anchored-notes.js`），自动记录行号范围、PDF 页码、Excel 工作表/区域、PPT 幻灯片、图片图钉或视频时间点，以及源文件版本；点击锚点胶囊即可重新授权打开并定位至原文位置，源文件变更时显示「源文件已变更」提示。
 - **全局命令面板、作用域内容搜索与效率工具**：
-  - 新增 `Ctrl/Cmd+K` 命令面板与 `Ctrl/Cmd+Shift+F` 内容搜索（`command-palette.js` + `GET /api/workspace/grep`），支持跨「工作区 / 已打开标签 / 已生成文档」进行无 ReDoS 风险的纯文本子串检索与安全高亮跳转。
+  - 新增 `Ctrl/Cmd+K` 命令面板与 `Ctrl/Cmd+Shift+F` 内容搜索（`command-palette.js` + `GET /api/workspace/grep`），支持跨「工作区 / 已打开标签 / 已生成文档」进行无 ReDoS 风险的纯文本子串检索与安全高亮跳转；移除已打开标签弹窗内的冗余搜索框，统一顶栏搜索图标。
   - 新增 Markdown 悬浮大纲（`md-outline.js`，`h1`–`h4` 自动生成与当前章节跟踪）、`?` 快捷键速查弹窗（`shortcuts-modal.js`）、欢迎页快捷启动栏以及支持键盘与双击复位的无障碍分割条。
 - **测试与工程护栏**：
   - 新增 `test-v2-backend.mjs` 与 `test-v2-frontend.mjs`（含脏编辑防覆盖、二次外部变更失效、XSS 文本节点转义与双语词典 1:1 校验），保持 100% 离线、零构建、零原生二进制与严格 CSP。

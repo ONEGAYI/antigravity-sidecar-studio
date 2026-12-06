@@ -4,7 +4,7 @@
 
 All notable changes to Sidecar Studio (`antigravity-sidecar-studio`) are documented here. Prebuilt offline archives and SHA-256 checksums for each release are available on [GitHub Releases](https://github.com/burnerous/antigravity-sidecar-studio/releases).
 
-## [v2.0.0](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v2.0.0) (2026-12-06)
+## [v1.6.0](https://github.com/burnerous/antigravity-sidecar-studio/releases/tag/v1.6.0) (2026-12-06)
 
 - **Dirty-Editor Conflict Safety & Offline Diff Review**:
   - Fixed silent overwrite risk during concurrent edits by separating `loadedBaseVersion` / `loadedBaseMtimeMs` from `observedDiskVersion` / `observedDiskMtimeMs`.
@@ -16,7 +16,7 @@ All notable changes to Sidecar Studio (`antigravity-sidecar-studio`) are documen
 - **Clickable Anchored Review Notes**:
   - Upgraded Pending Notes (`anchored-notes.js`) with workspace/conversation-scoped persistence, structured location anchors (text line ranges, PDF pages, Excel sheets/ranges, PPT slides, image pins, video timestamps), source version tracking, one-click jump-to-source pills, and a `Source changed` staleness indicator.
 - **Command Palette, Scoped Content Search & Productivity**:
-  - Added `Ctrl/Cmd+K` Command Palette and `Ctrl/Cmd+Shift+F` Scoped Content Search (`command-palette.js` + `GET /api/workspace/grep`) supporting `Workspace`, `Open tabs`, and `Produced documents` scopes with literal substring matching, safe text-node highlighting, and jump-to-line.
+  - Added `Ctrl/Cmd+K` Command Palette and `Ctrl/Cmd+Shift+F` Scoped Content Search (`command-palette.js` + `GET /api/workspace/grep`) supporting `Workspace`, `Open tabs`, and `Produced documents` scopes with literal substring matching, safe text-node highlighting, and jump-to-line; removed the redundant search box from the open-tabs popover and unified the topbar search trigger icon.
   - Added a floating Markdown Outline (`md-outline.js`), `?` Keyboard Shortcuts modal (`shortcuts-modal.js`), Welcome Launchpad quick actions, and a keyboard-accessible pane splitter.
 - **Tests & Architecture**:
   - Added `test-v2-backend.mjs` and `test-v2-frontend.mjs` (covering dirty-conflict safety, double-external-change invalidation, XSS text-node rendering, and 1:1 `zh-CN`/`en` key parity) while preserving 100% offline execution, zero build step, zero native binaries, and strict CSP.
