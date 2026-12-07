@@ -23,7 +23,7 @@ import { Readable } from 'node:stream';
 import tls from 'node:tls';
 import * as zlib from 'node:zlib';
 
-export const DEFAULT_REPO_SLUG = 'burnerous/antigravity-sidecar-studio';
+export const DEFAULT_REPO_SLUG = 'ONEGAYI/antigravity-sidecar-studio';
 export const DEFAULT_ALLOWED_DOWNLOAD_HOSTS = [
   'github.com',
   'api.github.com',

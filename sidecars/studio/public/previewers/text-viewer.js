@@ -3,7 +3,7 @@
 
   const t = (key, params, fallback = key) => global.WSI18n?.t(key, params) ?? fallback;
 
-  const { apiFetch, createHttpError, escapeHtml } = global.WSShared;
+  const { apiFetch, createHttpError, escapeHtml, resolveMarkdownAssetUrl, rewriteSrcsetAttribute, sanitizeInlineStyle } = global.WSShared;
 
   function lexMarkdownBlocks(source) {
     const marked = global.WSMarkdownMath?.getMarkdownEngine?.(global.marked) || global.marked;
@@ -200,9 +200,12 @@
       stageEl,
       toolbarEl,
       conversationId,
+      getWorkspaceGen,
+      workspaceRoot,
       prevState,
       onStatusBadge,
       onSaveFile,
+      onOpenFile,
       onRenderError,
       showToast,
       registerCleanup,
@@ -370,12 +373,8 @@
           'base',
           'meta',
           'form',
-          'video',
-          'audio',
-          'source',
-          'picture',
         ],
-        FORBID_ATTR: ['onerror', 'onload', 'onclick', 'srcset', 'ping', 'poster', 'background'],
+        FORBID_ATTR: ['onerror', 'onload', 'onclick', 'ping'],
       });
 
       const tpl = document.createElement('template');
@@ -383,41 +382,83 @@
       const frag = tpl.content;
 
       for (const bad of frag.querySelectorAll(
-        'video, audio, source, picture, iframe, object, embed, script, style, link, meta, base, form'
+        'iframe, object, embed, script, style, link, meta, base, form'
       )) {
         bad.remove();
       }
 
       for (const el of frag.querySelectorAll('*')) {
-        if (el.hasAttribute('srcset')) el.removeAttribute('srcset');
         if (el.hasAttribute('ping')) el.removeAttribute('ping');
-        if (el.hasAttribute('poster')) el.removeAttribute('poster');
-        if (el.hasAttribute('background')) el.removeAttribute('background');
         const stVal = el.getAttribute('style');
-        if (stVal && /url\s*\(/i.test(stVal)) {
-          el.removeAttribute('style');
+        if (stVal) {
+          const safeStyle = sanitizeInlineStyle ? sanitizeInlineStyle(stVal) : '';
+          if (!safeStyle) el.removeAttribute('style');
+          else if (safeStyle !== stVal) el.setAttribute('style', safeStyle);
+        }
+      }
+
+      const assetCtx = {
+        filePath: file?.path || '',
+        workspaceRoot: workspaceRoot || '',
+        conversationId: conversationId || '',
+        workspaceGen: typeof getWorkspaceGen === 'function' ? getWorkspaceGen() : '',
+        mtimeMs: file?.mtimeMs,
+      };
+
+      for (const srcEl of frag.querySelectorAll('source[srcset], img[srcset]')) {
+        const rawSrcset = srcEl.getAttribute('srcset') || '';
+        const nextSrcset = rewriteSrcsetAttribute ? rewriteSrcsetAttribute(rawSrcset, assetCtx) : rawSrcset;
+        if (nextSrcset) srcEl.setAttribute('srcset', nextSrcset);
+        else srcEl.removeAttribute('srcset');
+      }
+
+      for (const mediaEl of frag.querySelectorAll('video[src], audio[src], source[src]')) {
+        const rawMediaSrc = (mediaEl.getAttribute('src') || '').trim();
+        const resolved = resolveMarkdownAssetUrl
+          ? resolveMarkdownAssetUrl(rawMediaSrc, { ...assetCtx, forMedia: true })
+          : { kind: 'external', url: rawMediaSrc };
+        if (resolved.kind === 'blocked' || resolved.kind === 'invalid') {
+          mediaEl.removeAttribute('src');
+        } else {
+          mediaEl.setAttribute('src', resolved.url);
         }
       }
 
       for (const img of frag.querySelectorAll('img')) {
-        const src = (img.getAttribute('src') || '').trim();
-        const allowedImg = src.startsWith('data:image/') || src.startsWith('blob:');
-        if (!allowedImg) {
-          const placeholder = document.createElement('span');
-          placeholder.style.cssText =
-            'color:var(--ws-muted);font-size:11.5px;border:1px dashed var(--ws-border);padding:2px 6px;border-radius:4px;';
-          placeholder.textContent = t('viewer.externalImage', { source: img.getAttribute('alt') || src });
-          img.replaceWith(placeholder);
+        const rawSrc = (img.getAttribute('src') || '').trim();
+        const resolved = resolveMarkdownAssetUrl
+          ? resolveMarkdownAssetUrl(rawSrc, assetCtx)
+          : { kind: 'external', url: rawSrc };
+        if (resolved.kind === 'blocked' || resolved.kind === 'invalid') {
+          img.removeAttribute('src');
+          continue;
         }
+        img.setAttribute('src', resolved.url);
+        if (!img.hasAttribute('loading')) img.setAttribute('loading', 'lazy');
       }
 
       for (const a of frag.querySelectorAll('a')) {
         const href = (a.getAttribute('href') || '').trim();
-        if (!/^(https?:|mailto:|#)/i.test(href)) {
+        if (!href || /^(?:javascript|vbscript|data):/i.test(href)) {
           a.removeAttribute('href');
+          continue;
+        }
+        if (/^(?:https?:|mailto:|tel:|#)/i.test(href)) {
+          if (!href.startsWith('#')) {
+            a.setAttribute('target', '_blank');
+            a.setAttribute('rel', 'noopener noreferrer');
+          }
+          continue;
+        }
+        const resolvedLink = resolveMarkdownAssetUrl ? resolveMarkdownAssetUrl(href, assetCtx) : null;
+        if (resolvedLink?.kind === 'local' && resolvedLink.filePath && typeof onOpenFile === 'function') {
+          a.title = resolvedLink.filePath;
+          a.addEventListener('click', (e) => {
+            e.preventDefault();
+            onOpenFile(resolvedLink.filePath);
+          });
         } else {
-          a.setAttribute('target', '_blank');
-          a.setAttribute('rel', 'noopener noreferrer');
+          a.removeAttribute('href');
         }
       }
 

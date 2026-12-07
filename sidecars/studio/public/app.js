@@ -84,6 +84,11 @@
     expandedDirs: new Set(),
     dirCache: new Map(),
     watchRev: 0,
+    gitStatus: { isGitRepo: false, branch: '', dirtyCount: 0, fileStatuses: {}, dirStatuses: {}, truncated: false },
+    gitFileMap: new Map(),
+    gitDirMap: new Map(),
+    gitStatusSeq: 0,
+    lastSearchItems: [],
     activeFile: null,
     loadedBaseVersion: '', loadedBaseMtimeMs: null, loadedBaseSig: '',
     observedDiskVersion: '', observedDiskMtimeMs: null, observedDiskSig: '',
@@ -666,7 +671,116 @@
     global.addEventListener('blur', finishDrag);
   })();
 
-  // ---------- File Tree ----------
+  // ---------- File Tree & Git Status ----------
+  function gitStatusClassSuffix(code) {
+    return code === '!' ? 'conflict' : code;
+  }
+
+  function gitStatusTitle(code) {
+    return t(`tree.gitStatus.${code}`, undefined, code);
+  }
+
+  function lookupTreeGitStatus(item) {
+    if (!state.gitStatus?.isGitRepo || !item?.relPath) return '';
+    const rawRel = String(item.relPath).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (!rawRel) return '';
+    const map = item.isDir ? state.gitDirMap : state.gitFileMap;
+    return map.get(rawRel) || map.get(rawRel.toLowerCase()) || '';
+  }
+
+  function applyRowGitBadge(row, item) {
+    row.querySelector('.ws-tree-git, .ws-tree-git-dot')?.remove();
+    const code = lookupTreeGitStatus(item);
+    if (!code) return;
+    const cls = gitStatusClassSuffix(code);
+    const badge = document.createElement('span');
+    if (item.isDir) {
+      badge.className = `ws-tree-git-dot is-git-${cls}`;
+      badge.title = `${t('tree.gitDirDirty')} (${gitStatusTitle(code)})`;
+    } else {
+      badge.className = `ws-tree-git is-git-${cls}`;
+      badge.textContent = code;
+      badge.title = gitStatusTitle(code);
+    }
+    const actions = row.querySelector('.ws-tree-row-actions');
+    if (actions) row.insertBefore(badge, actions);
+    else row.appendChild(badge);
+  }
+
+  function syncTreeGitUi() {
+    const branchEl = $('treeGitBranchBadge');
+    if (branchEl) {
+      const gs = state.gitStatus;
+      if (state.activeRoot && gs?.isGitRepo && gs.branch) {
+        const countLabel = gs.dirtyCount > 0 ? (gs.truncated ? `${gs.dirtyCount}+` : String(gs.dirtyCount)) : '';
+        branchEl.textContent = countLabel ? `${gs.branch} · ${countLabel}` : gs.branch;
+        branchEl.title = gs.dirtyCount > 0
+          ? t('tree.gitBranchDirtyTitle', { branch: gs.branch, count: countLabel })
+          : t('tree.gitBranchTitle', { branch: gs.branch });
+        branchEl.classList.toggle('is-dirty', gs.dirtyCount > 0);
+        branchEl.classList.remove('is-hidden');
+      } else {
+        branchEl.textContent = '';
+        branchEl.removeAttribute('title');
+        branchEl.classList.remove('is-dirty');
+        branchEl.classList.add('is-hidden');
+      }
+    }
+
+    const container = $('treeContainer');
+    if (!container) return;
+    const itemByPath = new Map();
+    for (const items of state.dirCache.values()) {
+      for (const it of items) itemByPath.set(pathKey(it.path), it);
+    }
+    for (const it of state.lastSearchItems || []) {
+      itemByPath.set(pathKey(it.path), it);
+    }
+    for (const row of container.querySelectorAll('.ws-tree-row')) {
+      const it = itemByPath.get(pathKey(row.dataset.path));
+      if (it) applyRowGitBadge(row, it);
+    }
+  }
+
+  async function refreshGitStatus(rootPath = state.activeRoot) {
+    const seq = ++state.gitStatusSeq;
+    if (!rootPath) {
+      state.gitStatus = { isGitRepo: false, branch: '', dirtyCount: 0, fileStatuses: {}, dirStatuses: {}, truncated: false };
+      state.gitFileMap.clear();
+      state.gitDirMap.clear();
+      syncTreeGitUi();
+      return;
+    }
+    try {
+      const res = await getJson(
+        `/api/workspace/git-status?root=${encodeURIComponent(rootPath)}&workspaceGen=${encodeURIComponent(state.workspaceGen)}`
+      );
+      if (seq !== state.gitStatusSeq || pathKey(rootPath) !== pathKey(state.activeRoot)) return;
+      const next = {
+        isGitRepo: Boolean(res?.isGitRepo),
+        branch: String(res?.branch || ''),
+        dirtyCount: Number(res?.dirtyCount || 0),
+        fileStatuses: res?.fileStatuses || {},
+        dirStatuses: res?.dirStatuses || {},
+        truncated: Boolean(res?.truncated),
+      };
+      state.gitStatus = next;
+      state.gitFileMap = new Map();
+      for (const [k, v] of Object.entries(next.fileStatuses)) {
+        state.gitFileMap.set(k, v);
+        state.gitFileMap.set(k.toLowerCase(), v);
+      }
+      state.gitDirMap = new Map();
+      for (const [k, v] of Object.entries(next.dirStatuses)) {
+        state.gitDirMap.set(k, v);
+        state.gitDirMap.set(k.toLowerCase(), v);
+      }
+      syncTreeGitUi();
+    } catch {
+      if (seq !== state.gitStatusSeq) return;
+    }
+  }
+
   async function fetchDir(dirPath) {
     if (!state.activeRoot) return [];
     const data = await getJson(
@@ -741,6 +855,8 @@
       row.appendChild(actions);
     }
 
+    applyRowGitBadge(row, item);
+
     row.addEventListener('click', async () => {
       if (item.isDir) {
         if (state.expandedDirs.has(item.path)) {
@@ -784,14 +900,15 @@
     container.innerHTML = '';
 
     if (!state.activeRoot) {
-      $('treeRootMeta').textContent = t('tree.noWorkspace');
+      $('treeRootMetaText').textContent = t('tree.noWorkspace');
+      $('treeGitBranchBadge')?.classList.add('is-hidden');
       container.innerHTML =
         `<div class="ws-tree-empty">${escapeHtml(t('tree.noWorkspaceHelp'))}</div>`;
       return;
     }
 
     const rootObj = state.roots.find((r) => r.path === state.activeRoot);
-    $('treeRootMeta').textContent = t('tree.root', { name: rootObj?.name || state.activeRoot });
+    $('treeRootMetaText').textContent = t('tree.root', { name: rootObj?.name || state.activeRoot });
     $('treeRootMeta').title = state.activeRoot;
 
     if (state.searchQuery) {
@@ -802,6 +919,7 @@
           )}&showIgnored=${state.showIgnored ? '1' : '0'}`
         );
         const items = res.items || [];
+        state.lastSearchItems = items;
         if (!items.length) {
           container.innerHTML = `<div class="ws-tree-empty">${escapeHtml(t('tree.noMatches'))}</div>`;
           return;
@@ -821,6 +939,7 @@
       return;
     }
 
+    state.lastSearchItems = [];
     if (!state.dirCache.has(state.activeRoot)) {
       await fetchDir(state.activeRoot);
     }
@@ -868,6 +987,7 @@
       }
     }
     await renderTree();
+    void refreshGitStatus(state.activeRoot);
   }
 
   let searchDebounce = null;
@@ -1415,9 +1535,11 @@
       toolbarEl: subtoolbar,
       capabilities: state.capabilities,
       conversationId: state.conversationId,
+      workspaceRoot: state.activeRoot,
       getWorkspaceGen: () => state.workspaceGen,
       prevState,
       showToast,
+      onOpenFile: (targetPath) => openDeepLinkFile(targetPath),
       isStale: () => openSeq !== state.previewOpenSeq,
       registerCleanup: (fn) => {
         if (typeof fn !== 'function') return;
@@ -2978,7 +3100,7 @@
     }
     if (global.DOMPurify?.sanitize) {
       html = global.DOMPurify.sanitize(html, {
-        FORBID_TAGS: ['img', 'iframe', 'object', 'embed', 'form', 'script', 'style'],
+        FORBID_TAGS: ['iframe', 'object', 'embed', 'form', 'script', 'style'],
       });
     }
     return html;
@@ -3029,7 +3151,7 @@
       : 'node ~/.gemini/config/plugins/antigravity-sidecar-studio/sidecars/studio/scripts/update.mjs --apply';
   }
 
-  const DEFAULT_REPO_SLUG = 'burnerous/antigravity-sidecar-studio';
+  const DEFAULT_REPO_SLUG = 'ONEGAYI/antigravity-sidecar-studio';
 
   function getSafeRepoSlug() {
     const raw = String(state.updateStatus?.repo?.slug || '').trim();

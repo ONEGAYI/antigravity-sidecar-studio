@@ -184,7 +184,7 @@ export async function testMarkdownMath({ base }) {
     await openPreview(untrusted.join('\n\n'), 'split');
     assert.equal(stage.querySelectorAll(formula).length, 4);
     assert.equal(stage.querySelector('.katex-error').textContent, String.raw`\frac{a`);
-    assert.equal(stage.querySelector('script, img, .x'), null);
+    assert.equal(stage.querySelector('script, .x'), null);
     for (const el of stage.querySelectorAll('*')) {
       for (const { name, value } of el.attributes) {
         assert.doesNotMatch(name, /^on/i);

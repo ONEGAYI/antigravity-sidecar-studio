@@ -47,7 +47,7 @@
   function sanitizeDocxDom(root) {
     if (!root) return;
     for (const bad of root.querySelectorAll(
-      'video, audio, source, picture, iframe, script, object, embed, form, base, meta, style, link'
+      'iframe, script, object, embed, form, base, meta, style, link'
     )) {
       bad.remove();
     }
@@ -57,13 +57,10 @@
           const name = attr.name.toLowerCase();
           if (
             name.startsWith('on') ||
-            name === 'srcset' ||
-            name === 'ping' ||
-            name === 'poster' ||
-            name === 'background'
+            name === 'ping'
           ) {
             el.removeAttribute(attr.name);
-          } else if (name === 'style' && /url\s*\(/i.test(attr.value || '')) {
+          } else if (name === 'style' && /(?:javascript|vbscript)\s*:|expression\s*\(|@import/i.test(attr.value || '')) {
             el.removeAttribute(attr.name);
           }
         }
@@ -71,7 +68,7 @@
     }
     for (const img of root.querySelectorAll('img')) {
       const src = (img.getAttribute('src') || '').trim();
-      if (!src.startsWith('blob:') && !src.startsWith('data:image/')) {
+      if (!/^(?:blob:|data:image\/|https?:\/\/)/i.test(src)) {
         const placeholder = document.createElement('span');
         placeholder.style.cssText = 'color:var(--ws-muted);font-size:11px;border:1px dashed var(--ws-border);padding:1px 5px;border-radius:4px;';
         placeholder.textContent = t('viewer.externalImage', { source: img.getAttribute('alt') || src });
@@ -778,12 +775,8 @@
           'base',
           'meta',
           'form',
-          'video',
-          'audio',
-          'source',
-          'picture',
         ],
-        FORBID_ATTR: ['onerror', 'onload', 'onclick', 'srcset', 'ping', 'poster', 'background'],
+        FORBID_ATTR: ['onerror', 'onload', 'onclick', 'ping'],
       });
 
       const tpl = document.createElement('template');

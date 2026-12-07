@@ -65,6 +65,7 @@ async function withStudio({ width = 520, stored = {}, deepLink = false, media = 
       '/api/update/status': { success: true, autoCheck: false },
       '/api/workspace/register': { roots: [root] },
       '/api/workspace/tree': { items: [file] },
+      '/api/workspace/git-status': { success: true, isGitRepo: false, branch: '', dirtyCount: 0, fileStatuses: {}, dirStatuses: {} },
       '/api/doc/produced': { success: true, docs: [] },
       '/api/file/stat': { success: true, exists: true, ...file },
     };

@@ -74,6 +74,7 @@ import {
   extractZipSafely,
   PluginUpdater,
 } from './lib/updater.mjs';
+import { getWorkspaceGitStatus } from './lib/git-status.mjs';
 import { listDirectory, searchWorkspace, WorkspaceWatcher } from './lib/workspace.mjs';
 import { runUpdateCli } from './scripts/update.mjs';
 
@@ -144,7 +145,7 @@ function readRawSlice(filePath, maxBytes) {
   }
 }
 
-async function loadSdk() {
+export async function loadSdk() {
   try {
     return await import('sidecar_sdk');
   } catch (err) {
@@ -595,6 +596,27 @@ export function createStudioServer({
     'GET'
   );
 
+  // GET /api/workspace/git-status?root=...
+  app.api(
+    '/api/workspace/git-status',
+    async (data) => {
+      try {
+        assertWorkspaceGen(data);
+        const rootPath = security.assertAllowedRoot(data?.root || '');
+        const status = await getWorkspaceGitStatus(rootPath);
+        return jsonResponse(ResponseClass, {
+          success: true,
+          root: rootPath,
+          generation: security.getGeneration(),
+          ...status,
+        });
+      } catch (err) {
+        return handleApiError(ResponseClass, err);
+      }
+    },
+    'GET'
+  );
+
   // GET /api/file/stat?path=...
   app.api(
     '/api/file/stat',
@@ -671,9 +693,12 @@ export function createStudioServer({
               : versionFromBuffer(st, null);
         }
         const ext = extname(target).toLowerCase();
-        const contentType = ACTIVE_DOC_EXTS.has(ext)
-          ? 'text/plain; charset=utf-8'
-          : FILE_MIME_TYPES[ext] || 'application/octet-stream';
+        const renderImg = ext === '.svg' && (data?.renderImg === '1' || data?.renderImg === 'true');
+        const contentType = renderImg
+          ? 'image/svg+xml; charset=utf-8'
+          : ACTIVE_DOC_EXTS.has(ext)
+            ? 'text/plain; charset=utf-8'
+            : FILE_MIME_TYPES[ext] || 'application/octet-stream';
         const scope = security.classifyAccessScope(target, accessOptions);
         const headers = {
           'Cache-Control': 'no-store',
@@ -1474,7 +1499,7 @@ async function runSelfTests() {
     assert.match(rImagePreviewer.headers.get('content-type'), /^application\/javascript/);
     assert.match(await rImagePreviewer.text(), /WSModules\.renderImagePreview/);
 
-    assert.ok(homeHtml.includes("media-src 'self' blob:;"), 'CSP must allow local video playback');
+    assert.match(homeHtml, /media-src\s+'self'\s+blob:[^;]*;/, 'CSP must allow local video playback');
     const videoScript = homeHtml.indexOf('<script src="/previewers/video-viewer.js"></script>');
     const textScript = homeHtml.indexOf('<script src="/previewers/text-viewer.js"></script>');
     assert.ok(
@@ -3829,7 +3854,7 @@ async function runUpdaterSelfTests({ SidecarApp, ResponseClass }) {
     const bareOrigin = join(tmpUpdRoot, 'origin.git');
     const seedWork = join(tmpUpdRoot, 'git-seed');
     const gitClone = join(tmpUpdRoot, 'git-clone');
-    execFileSync('git', ['init', '--bare', bareOrigin], { windowsHide: true });
+    execFileSync('git', ['init', '--bare', '-b', 'main', bareOrigin], { windowsHide: true });
     mkdirSync(seedWork, { recursive: true });
     execFileSync('git', ['init', '-b', 'main'], { cwd: seedWork, windowsHide: true });
     execFileSync('git', ['config', 'user.name', 'Test'], { cwd: seedWork, windowsHide: true });
@@ -3931,6 +3956,7 @@ if (isMain) {
       join(__dirname, 'lib', 'local-opener.mjs'),
       join(__dirname, 'lib', 'static-registry.mjs'),
       join(__dirname, 'lib', 'workspace.mjs'),
+      join(__dirname, 'lib', 'git-status.mjs'),
       join(__dirname, 'lib', 'office-converter.mjs'),
       join(__dirname, 'lib', 'transcript.mjs'),
       join(__dirname, 'lib', 'ui-prefs.mjs'),

@@ -824,14 +824,76 @@ input::placeholder, textarea::placeholder {
 }
 
 .ws-tree-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
   padding: 4px 10px;
   font-size: 11px;
   color: var(--ws-muted);
   border-bottom: 1px solid var(--ws-border);
+}
+
+.ws-tree-meta-text {
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.ws-tree-branch {
+  flex-shrink: 0;
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--ws-border);
+  background: var(--ws-bg-elevated, var(--ws-bg));
+  color: var(--ws-muted);
+}
+
+.ws-tree-branch.is-dirty {
+  color: #f59e0b;
+  border-color: color-mix(in srgb, #f59e0b 45%, var(--ws-border));
+}
+
+.ws-tree-git {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 4px;
+  letter-spacing: 0.02em;
+}
+
+.ws-tree-git-dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.ws-tree-git.is-git-M, .ws-tree-git-dot.is-git-M { color: #f59e0b; }
+.ws-tree-git-dot.is-git-M { background: #f59e0b; }
+.ws-tree-git.is-git-A, .ws-tree-git.is-git-U { color: #22c55e; }
+.ws-tree-git-dot.is-git-A, .ws-tree-git-dot.is-git-U { background: #22c55e; }
+.ws-tree-git.is-git-D, .ws-tree-git.is-git-conflict { color: #ef4444; }
+.ws-tree-git-dot.is-git-D, .ws-tree-git-dot.is-git-conflict { background: #ef4444; }
+.ws-tree-git.is-git-R { color: #3b82f6; }
+.ws-tree-git-dot.is-git-R { background: #3b82f6; }
+
+:root[data-theme="light"] .ws-tree-branch.is-dirty,
+:root[data-theme="light"] .ws-tree-git.is-git-M { color: #b45309; }
+:root[data-theme="light"] .ws-tree-git.is-git-A,
+:root[data-theme="light"] .ws-tree-git.is-git-U { color: #15803d; }
+:root[data-theme="light"] .ws-tree-git.is-git-D,
+:root[data-theme="light"] .ws-tree-git.is-git-conflict { color: #b91c1c; }
+:root[data-theme="light"] .ws-tree-git.is-git-R { color: #1d4ed8; }
 
 .ws-tree-list {
   flex: 1;

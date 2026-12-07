@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self' 'unsafe-inline'; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data: https: http:; media-src 'self' blob: https: http:; style-src 'self' 'unsafe-inline' https: http:; font-src 'self' data: https: http:; script-src 'self' 'unsafe-inline'; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none';">
   <title>Sidecar Studio</title>
   <script>
     (function () {
@@ -207,7 +207,10 @@
           </button>
         </div>
 
-        <div id="treeRootMeta" class="ws-tree-meta" data-i18n="tree.waiting">正在等待工作区同步...</div>
+        <div id="treeRootMeta" class="ws-tree-meta">
+          <span id="treeRootMetaText" class="ws-tree-meta-text" data-i18n="tree.waiting">正在等待工作区同步...</span>
+          <span id="treeGitBranchBadge" class="ws-tree-branch is-hidden"></span>
+        </div>
 
         <div id="treeContainer" class="ws-tree-list" role="tree"></div>
       </aside>
@@ -572,8 +575,8 @@
             </div>
             <div class="ws-update-feedback-actions">
               <button id="feedbackCopyDiagBtn" class="ws-btn-ghost" type="button"><span data-ws-icon="ui-copy" data-size="12"></span><span data-i18n="feedback.copyDiagnostics">复制诊断信息</span></button>
-              <a id="feedbackBugLink" class="ws-btn-ghost ws-update-feedback-link" href="https://github.com/burnerous/antigravity-sidecar-studio/issues/new?template=bug_report.yml" target="_blank" rel="noopener noreferrer"><span data-ws-icon="ui-external" data-size="12"></span><span data-i18n="feedback.bug">反馈 Bug</span></a>
-              <a id="feedbackFeatLink" class="ws-btn-ghost ws-update-feedback-link" href="https://github.com/burnerous/antigravity-sidecar-studio/issues/new?template=feature_request.yml" target="_blank" rel="noopener noreferrer"><span data-ws-icon="ui-external" data-size="12"></span><span data-i18n="feedback.feature">功能建议</span></a>
+              <a id="feedbackBugLink" class="ws-btn-ghost ws-update-feedback-link" href="https://github.com/ONEGAYI/antigravity-sidecar-studio/issues/new?template=bug_report.yml" target="_blank" rel="noopener noreferrer"><span data-ws-icon="ui-external" data-size="12"></span><span data-i18n="feedback.bug">反馈 Bug</span></a>
+              <a id="feedbackFeatLink" class="ws-btn-ghost ws-update-feedback-link" href="https://github.com/ONEGAYI/antigravity-sidecar-studio/issues/new?template=feature_request.yml" target="_blank" rel="noopener noreferrer"><span data-ws-icon="ui-external" data-size="12"></span><span data-i18n="feedback.feature">功能建议</span></a>
               <button id="feedbackCopyUrlBtn" class="ws-btn-ghost" type="button" title="若侧边栏无法直接打开外链，可复制 GitHub Bug 反馈地址到浏览器" data-i18n-title="feedback.copyTitle"><span data-ws-icon="ui-copy" data-size="12"></span><span data-i18n="feedback.copyUrl">复制反馈链接</span></button>
             </div>
           </div>

@@ -95,6 +95,7 @@ function runRepoGuards() {
   const csp = cspMatch[3];
   for (const required of [
     "default-src 'self'",
+    "script-src 'self' 'unsafe-inline'",
     "connect-src 'self'",
     "object-src 'none'",
     "frame-src 'none'",
@@ -103,7 +104,9 @@ function runRepoGuards() {
   ]) {
     assert.ok(csp.includes(required), `index.html CSP missing directive: ${required}`);
   }
-  assert.doesNotMatch(csp, /(?:^|\s)\*(?:\s|;|$)|https?:|unsafe-eval/i, `index.html CSP too permissive: ${csp}`);
+  assert.doesNotMatch(csp, /(?:^|\s)\*(?:\s|;|$)|unsafe-eval/i, `index.html CSP too permissive: ${csp}`);
+  const scriptDirective = /(?:^|;)\s*script-src\s+([^;]+)/i.exec(csp)?.[1] || '';
+  assert.doesNotMatch(scriptDirective, /https?:/i, `script-src must stay local-only: ${csp}`);
   checks += 1;
 
   // 5. Full frontend JS syntax check (node --check)
