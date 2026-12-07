@@ -136,16 +136,22 @@ async function testBackendBrainRoutes() {
     assert.equal(wsRes.status, 200);
     assert.equal((await wsRes.json()).success, true);
 
-    // Grep with treeScope=brain finds both Scratch Note and .system_generated content
+    // Grep with scope=brain (and legacy treeScope=brain alias) finds both Scratch Note and .system_generated content
     const grepRes = await fetch(
-      `${base}/api/workspace/grep?root=${encodeURIComponent(rootJson.path)}&q=Scratch&scope=workspace&treeScope=brain&showIgnored=1`
+      `${base}/api/workspace/grep?root=${encodeURIComponent(rootJson.path)}&q=Scratch&scope=brain&showIgnored=1`
     );
     assert.equal(grepRes.status, 200);
     const grepJson = await grepRes.json();
     assert.ok(grepJson.matches.some((m) => m.name === 'draft.md'));
 
+    const grepAliasRes = await fetch(
+      `${base}/api/workspace/grep?root=${encodeURIComponent(rootJson.path)}&q=Scratch&scope=workspace&treeScope=brain&showIgnored=1`
+    );
+    assert.equal(grepAliasRes.status, 200);
+    assert.ok((await grepAliasRes.json()).matches.some((m) => m.name === 'draft.md'));
+
     const grepSys = await fetch(
-      `${base}/api/workspace/grep?root=${encodeURIComponent(rootJson.path)}&q=secret&scope=workspace&treeScope=brain&showIgnored=1`
+      `${base}/api/workspace/grep?root=${encodeURIComponent(rootJson.path)}&q=secret&scope=brain&showIgnored=1`
     );
     assert.equal(grepSys.status, 200);
     assert.ok((await grepSys.json()).matches.some((m) => m.name === 'transcript.jsonl'));
@@ -184,7 +190,9 @@ async function testFrontendBrainTab() {
     const evaluate = (source, filename) => runInContext(source, context, { filename, timeout: 5000 });
     const reply = (body) => ({ ok: true, json: async () => body });
     const requestedUrls = [];
+    const previewContexts = [];
     let brainExists = true;
+    let failWs2Git = false;
 
     window.localStorage.setItem('ws-studio-language', 'zh-CN');
     window.innerWidth = 960;
@@ -232,8 +240,27 @@ async function testFrontendBrainTab() {
               }
         );
       }
+      if (parsed.pathname === '/api/file/stat') {
+        const p = parsed.searchParams.get('path') || '';
+        const inBrain = p.includes('/appdata/brain/');
+        return reply({
+          success: true,
+          path: p,
+          exists: true,
+          isFile: true,
+          size: 42,
+          mtimeMs: 1000,
+          version: 'v1',
+          accessScope: inBrain ? 'brain' : 'workspace',
+          canSave: true,
+          canSaveAs: true,
+          canOpenLocal: true,
+          readOnly: false,
+        });
+      }
       if (parsed.pathname === '/api/workspace/tree') {
         const isBrain = parsed.searchParams.get('scope') === 'brain';
+        const rootParam = parsed.searchParams.get('root') || '';
         return reply({
           success: true,
           items: isBrain
@@ -247,6 +274,17 @@ async function testFrontendBrainTab() {
                   category: 'markdown',
                 },
               ]
+            : rootParam === '/ws2'
+              ? [
+                  {
+                    name: 'WS2.md',
+                    relPath: 'WS2.md',
+                    path: '/ws2/WS2.md',
+                    uri: 'file:///ws2/WS2.md',
+                    isDir: false,
+                    category: 'markdown',
+                  },
+                ]
             : [
                 {
                   name: 'README.md',
@@ -260,6 +298,20 @@ async function testFrontendBrainTab() {
         });
       }
       if (parsed.pathname === '/api/workspace/git-status') {
+        const rootParam = parsed.searchParams.get('root') || '';
+        if (rootParam === '/ws2' && failWs2Git) {
+          return { ok: false, status: 500, text: async () => 'git failed', json: async () => ({ error: 'git failed' }) };
+        }
+        if (rootParam === '/ws1') {
+          return reply({
+            success: true,
+            isGitRepo: true,
+            branch: 'feat/ws1',
+            dirtyCount: 1,
+            fileStatuses: { 'README.md': 'M' },
+            dirStatuses: {},
+          });
+        }
         return reply({ success: true, isGitRepo: false, branch: '', dirtyCount: 0, fileStatuses: {}, dirStatuses: {} });
       }
       return reply({ success: true });
@@ -267,7 +319,10 @@ async function testFrontendBrainTab() {
 
     window.WSModules = {
       createTrajectoryController: () => ({ setVisible() {}, destroy() {}, refresh: async () => {} }),
-      renderTextOrImagePreview: async () => null,
+      renderTextOrImagePreview: async (ctx) => {
+        previewContexts.push(ctx);
+        return null;
+      },
     };
     window.sidecar = {
       getWorkspaceUris: async () => ['file:///ws1', 'file:///ws2'],
@@ -325,6 +380,50 @@ async function testFrontendBrainTab() {
     assert.equal(tabBrain.classList.contains('is-active'), false);
     assert.equal(get('rootSelector').classList.contains('is-hidden'), false);
     assert.ok(get('treeContainer').textContent.includes('README.md'));
+
+    // Enter Brain, open Brain doc (asset root -> Brain root), then reveal workspace file across scopes
+    tabBrain.click();
+    await setImmediate();
+    await delay(30);
+    await window.WSStudioBridge.openFile({
+      name: 'artifact.md',
+      relPath: 'sub/artifact.md',
+      path: '/appdata/brain/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/sub/artifact.md',
+      ext: '.md',
+      category: 'markdown',
+    });
+    assert.equal(
+      previewContexts.at(-1)?.workspaceRoot,
+      '/appdata/brain/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      'Brain doc preview must receive brainRoot as workspaceRoot'
+    );
+
+    assert.equal(get('treeGitBranchBadge').classList.contains('is-hidden'), true);
+    const locateBtn = get('previewLocateTreeBtn');
+    await window.WSStudioBridge.openFile({
+      name: 'README.md',
+      relPath: 'README.md',
+      path: '/ws1/README.md',
+      ext: '.md',
+      category: 'markdown',
+    });
+    locateBtn.click();
+    await setImmediate();
+    await delay(30);
+    assert.equal(window.WSStudioBridge.getTreeSource(), 'workspace');
+    assert.equal(get('treeGitBranchBadge').classList.contains('is-hidden'), false);
+    assert.ok(get('treeGitBranchBadge').textContent.includes('feat/ws1'));
+    assert.ok(get('treeContainer').querySelector('.ws-tree-git'));
+
+    // Switching to another root whose /api/workspace/git-status fails must clear stale Git badge
+    failWs2Git = true;
+    const sel = get('rootSelector');
+    sel.value = '/ws2';
+    sel.dispatchEvent(new window.Event('change'));
+    await setImmediate();
+    await delay(30);
+    assert.equal(get('treeGitBranchBadge').classList.contains('is-hidden'), true);
+    assert.equal(get('treeContainer').querySelector('.ws-tree-git'), null);
 
     // Non-existent brain dir renders clear empty message
     brainExists = false;

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -204,6 +205,36 @@ async function testSymlinkTreeExpansionGrepAndSave() {
     assert.equal(saveRes.status, 200);
     assert.equal(readFileSync(extNote, 'utf8'), '# Saved via symlink\n');
     assert.equal(realpathSync(linkedFile), realpathSync(extNote));
+
+    // save-as overwrite:true on a symlinked image target updates real target while preserving symlink
+    const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4H+DwHwAGcAKPWYT7MwAAAABJRU5ErkJggg==';
+    const pngNewBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMQcPj/HwAEAgJPwWUUsQAAAABJRU5ErkJggg==';
+    const srcPng = join(wsDir, 'src_img.png');
+    const realTargetPng = join(extDir, 'real_target.png');
+    const symTargetPng = join(wsDir, 'sym_target.png');
+    writeFileSync(srcPng, Buffer.from(pngBase64, 'base64'));
+    writeFileSync(realTargetPng, Buffer.from(pngBase64, 'base64'));
+    let hasFileSym = false;
+    try {
+      symlinkSync(realTargetPng, symTargetPng, 'file');
+      hasFileSym = true;
+    } catch {}
+    if (hasFileSym) {
+      const saveAsSym = await fetch(`${base}/api/file/save-as`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Sidecar-Token': token },
+        body: JSON.stringify({
+          sourcePath: srcPng,
+          fileName: 'sym_target.png',
+          overwrite: true,
+          encoding: 'base64',
+          content: pngNewBase64,
+        }),
+      });
+      assert.equal(saveAsSym.status, 200);
+      assert.equal(lstatSync(symTargetPng).isSymbolicLink(), true, 'symlink target must remain a symlink after overwrite');
+      assert.deepEqual(readFileSync(realTargetPng), Buffer.from(pngNewBase64, 'base64'));
+    }
   } finally {
     await studio.close();
     rmSync(tmpRoot, { recursive: true, force: true });

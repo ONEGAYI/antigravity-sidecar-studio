@@ -166,7 +166,6 @@ function parseEnvWorkspaceList() {
 
 export class SecurityManager {
   #roots = new Map(); // normalizedRealPath -> { path, uri, name }
-  #previewFiles = new Map(); // normalizedRealPath -> realPath
   #cachedRootPaths = [];
   #generation = 0;
 
@@ -197,10 +196,6 @@ export class SecurityManager {
 
   getGeneration() {
     return this.#generation;
-  }
-
-  hasHostLockedRoots() {
-    return false;
   }
 
   registerWorkspaceUris(uris = [], { generation } = {}) {
@@ -277,50 +272,6 @@ export class SecurityManager {
     }
   }
 
-  isAllowedCrossConvBrainPath() {
-    return true;
-  }
-
-  canRequestExternalPreview() {
-    return false;
-  }
-
-  allowPreviewFile(rawPath) {
-    if (typeof rawPath !== 'string' || !rawPath.trim()) {
-      throw makeHttpError(400, 'Missing path parameter');
-    }
-    if (rawPath.includes('\0') || rawPath.length > 4096) {
-      throw makeHttpError(400, 'Invalid path characters or length');
-    }
-    const local = uriToLocalPath(rawPath);
-    if (!local || !isAbsolute(local)) {
-      throw makeHttpError(400, 'Path must be an absolute local path or file URI');
-    }
-    if (!existsSync(local)) {
-      throw makeHttpError(404, 'File not found', { code: 'NOT_FOUND', canRequestExternalPreview: false });
-    }
-    const real = tryRealPath(local) || local;
-    let stat;
-    try {
-      stat = statSync(real);
-    } catch {
-      throw makeHttpError(404, 'Unable to inspect file');
-    }
-    if (!stat.isFile()) throw makeHttpError(400, 'Expected a regular file');
-
-    const key = normalizeCase(real);
-    this.#previewFiles.set(key, real);
-    return { path: real };
-  }
-
-  isPreviewFileAllowed(absOrRealPath) {
-    return typeof absOrRealPath === 'string' && absOrRealPath.length > 0;
-  }
-
-  getPreviewFilePaths() {
-    return Array.from(this.#previewFiles.values());
-  }
-
   assertAllowedRoot(rawRoot) {
     const local = uriToLocalPath(rawRoot);
     if (!local || !isAbsolute(local)) {
@@ -367,7 +318,7 @@ export class SecurityManager {
 
     const exists = existsSync(local);
     if (mustExist && !exists) {
-      throw makeHttpError(404, 'File or directory not found', { code: 'NOT_FOUND', canRequestExternalPreview: false });
+      throw makeHttpError(404, 'File or directory not found', { code: 'NOT_FOUND' });
     }
     const real = exists
       ? (tryRealPath(local) || local)

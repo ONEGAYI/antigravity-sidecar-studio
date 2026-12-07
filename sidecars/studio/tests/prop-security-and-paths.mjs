@@ -99,7 +99,7 @@ export async function runSecurityAndPathProperties(baseSeed) {
         const resolved = sec.assertAllowedPath(target, { mustExist: false });
         assert.equal(typeof resolved, 'string');
         assert.ok(resolved.length > 0);
-        assert.equal(sec.canRequestExternalPreview(), false);
+        assert.equal(sec.classifyAccessScope(resolved, { appDataDir: appData, convId: convA }).accessScope, 'external');
         assert.equal(normalizeWinDevicePrefix('\\\\.\\PhysicalDrive0'), '');
       },
       { runs: 250 }
@@ -131,9 +131,7 @@ export async function runSecurityAndPathProperties(baseSeed) {
       Arb.array(Arb.elements([ws, ws2, outside, '']), { minLen: 0, maxLen: 5 }),
       (uris) => {
         const mgr = new SecurityManager({ hostWorkspaceUris: [ws] });
-        assert.equal(mgr.hasHostLockedRoots(), false);
-        const granted = mgr.allowPreviewFile(extAllowed);
-        assert.ok(granted.path);
+        assert.equal(mgr.getRoots().length, 1);
         const g0 = mgr.getGeneration();
         const res = mgr.registerWorkspaceUris(uris);
         assert.equal(res.applied, true);
