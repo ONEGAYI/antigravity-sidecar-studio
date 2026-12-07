@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -80,8 +80,18 @@ export function scanPrivacyViolations(repoRoot) {
   return hits;
 }
 
-const isMain =
-  process.argv[1] && resolve(process.argv[1]).toLowerCase() === fileURLToPath(import.meta.url).toLowerCase();
+const __filename = fileURLToPath(import.meta.url);
+let isMain = false;
+if (process.argv[1]) {
+  const argvResolved = resolve(process.argv[1]);
+  try {
+    isMain =
+      argvResolved.toLowerCase() === __filename.toLowerCase() ||
+      realpathSync(argvResolved).toLowerCase() === realpathSync(__filename).toLowerCase();
+  } catch {
+    isMain = false;
+  }
+}
 
 if (isMain) {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { resolveAppDataDir } from '../lib/security.mjs';
+import { isEntryModule, resolveAppDataDir } from '../lib/security.mjs';
 import { PluginUpdater } from '../lib/updater.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -150,8 +150,7 @@ export async function runUpdateCli(argv = [], deps = {}) {
   }
 }
 
-const isMain =
-  process.argv[1] && resolve(process.argv[1]).toLowerCase() === __filename.toLowerCase();
+const isMain = isEntryModule(process.argv[1], __filename);
 
 if (isMain) {
   runUpdateCli(process.argv.slice(2)).then((code) => process.exit(code));

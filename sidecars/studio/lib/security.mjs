@@ -33,6 +33,20 @@ export function normalizeCase(p) {
   return IS_WIN ? p.toLowerCase() : p;
 }
 
+export function isEntryModule(argv1, moduleFilename, realpathFn = realpathSync) {
+  if (!argv1 || !moduleFilename) return false;
+  const resolvedArgv = resolve(argv1);
+  const resolvedTarget = resolve(moduleFilename);
+  if (normalizeCase(resolvedArgv) === normalizeCase(resolvedTarget)) return true;
+  try {
+    return (
+      normalizeCase(realpathFn(resolvedArgv)) === normalizeCase(realpathFn(resolvedTarget))
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function normalizeWinDevicePrefix(p) {
   if (!IS_WIN || typeof p !== 'string') return p;
   if (/^\\\\\?\\UNC\\/i.test(p)) return '\\\\' + p.slice(8);

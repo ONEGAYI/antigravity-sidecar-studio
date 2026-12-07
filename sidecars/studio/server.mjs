@@ -49,6 +49,7 @@ import {
 import { OfficeConverter } from './lib/office-converter.mjs';
 import {
   CONV_ID_RE,
+  isEntryModule,
   isUnderRoot,
   makeHttpError,
   MAX_EXTERNAL_PREVIEW_FILES,
@@ -3920,8 +3921,7 @@ async function runUpdaterSelfTests({ SidecarApp, ResponseClass }) {
   }
 }
 
-const isMain =
-  process.argv[1] && resolve(process.argv[1]).toLowerCase() === __filename.toLowerCase();
+const isMain = isEntryModule(process.argv[1], __filename);
 
 if (isMain) {
   if (process.argv.includes('--test')) {
