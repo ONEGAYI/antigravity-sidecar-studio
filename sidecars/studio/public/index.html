@@ -555,10 +555,10 @@
               </label>
 
               <div class="ws-update-mirror-row">
-                <input id="updateMirrorInput" type="url" placeholder="可选 HTTPS 镜像前缀，如 https://mirror.example.com/" data-i18n-placeholder="update.mirrorPlaceholder" autocomplete="off" spellcheck="false" aria-label="可选 HTTPS 下载镜像前缀" data-i18n-aria-label="update.mirrorLabel">
+                <input id="updateMirrorInput" type="url" placeholder="可选镜像前缀，如 https://mirror.example.com/" data-i18n-placeholder="update.mirrorPlaceholder" autocomplete="off" spellcheck="false" aria-label="可选下载镜像前缀（支持 http/https）" data-i18n-aria-label="update.mirrorLabel">
                 <button id="updateMirrorSaveBtn" class="ws-btn-ghost" type="button" data-i18n="update.saveMirror">保存镜像</button>
               </div>
-              <div class="ws-update-mirror-hint" data-i18n="update.mirrorHint">仅当 GitHub 下载受限时使用；启用镜像时必须通过官方 SHA-256 校验。</div>
+              <div class="ws-update-mirror-hint" data-i18n="update.mirrorHint">仅当 GitHub 下载受限时使用；若官方提供 SHA-256 校验值将自动校验完整性。</div>
 
               <div class="ws-update-manual-actions">
                 <button id="updateCopyCmdBtn" class="ws-btn-ghost" type="button"><span data-ws-icon="ui-copy" data-size="12"></span><span data-i18n="update.copyCommand">复制更新命令</span></button>

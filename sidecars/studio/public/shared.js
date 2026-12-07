@@ -48,9 +48,6 @@
     );
     err.status = resp.status;
     if (payload?.code) err.code = payload.code;
-    if (typeof payload?.canRequestExternalPreview === 'boolean') {
-      err.canRequestExternalPreview = payload.canRequestExternalPreview;
-    }
     if (detail) err.serverError = detail;
     return err;
   }
@@ -181,7 +178,11 @@
     let targetInput = trimmed;
     if (/^file:\/\//i.test(targetInput)) {
       try {
-        targetInput = new URL(targetInput).pathname;
+        const parsedFile = new URL(targetInput);
+        const uncHost = parsedFile.hostname && parsedFile.hostname.toLowerCase() !== 'localhost'
+          ? `//${parsedFile.hostname}`
+          : '';
+        targetInput = `${uncHost}${parsedFile.pathname}${parsedFile.search || ''}${parsedFile.hash || ''}`;
       } catch {
         return { kind: 'invalid', url: '' };
       }
@@ -197,7 +198,7 @@
     const mdDir = lastSlash > 0 ? mdNorm.slice(0, lastSlash) : (lastSlash === 0 ? '/' : rootNorm);
 
     let resolvedPath;
-    if (/^[A-Za-z]:\//.test(decodedBase)) {
+    if (/^[A-Za-z]:\//.test(decodedBase) || /^\/\/[^/]+\/[^/]+/.test(decodedBase)) {
       resolvedPath = normalizeMixedPath(decodedBase);
     } else if (decodedBase.startsWith('/')) {
       const isWinRoot = /^[A-Za-z]:\//.test(rootNorm);
@@ -258,6 +259,87 @@
     return val;
   }
 
+  function pathToFileUri(filePath) {
+    const raw = String(filePath || '').trim();
+    if (!raw) return '';
+    if (/^file:\/\//i.test(raw)) return raw;
+    const slash = raw.replace(/\\/g, '/');
+    const prefix = slash.startsWith('//') ? 'file:' : (slash.startsWith('/') ? 'file://' : 'file:///');
+    return prefix + encodeURI(slash).replace(/#/g, '%23').replace(/\?/g, '%3F');
+  }
+
+  const RICH_HTML_SANITIZE_CONFIG = Object.freeze({
+    FORCE_BODY: true,
+    FORBID_TAGS: ['script'],
+    ADD_TAGS: ['iframe', 'style', 'form'],
+    ADD_ATTR: ['target', 'rel', 'allow', 'allowfullscreen', 'frameborder', 'scrolling'],
+    FORBID_ATTR: ['onerror', 'onload', 'onclick', 'ping'],
+    ADD_DATA_URI_TAGS: ['iframe', 'a', 'video', 'audio', 'source', 'embed', 'object'],
+    ALLOWED_URI_REGEXP: /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|file|data):|[a-z]:[\\/]|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
+  });
+
+  function sanitizeRichHtml(rawHtml, purify = global.DOMPurify) {
+    const html = String(rawHtml || '');
+    if (typeof purify?.sanitize === 'function') {
+      return purify.sanitize(html, RICH_HTML_SANITIZE_CONFIG);
+    }
+    if (typeof document !== 'undefined') {
+      const tpl = document.createElement('template');
+      tpl.innerHTML = html;
+      cleanSanitizedFragment(tpl.content);
+      return tpl.innerHTML;
+    }
+    return html;
+  }
+
+  function cleanSanitizedFragment(root) {
+    if (!root) return;
+    for (const bad of root.querySelectorAll('script')) {
+      bad.remove();
+    }
+    for (const el of root.querySelectorAll('*')) {
+      if (!el.attributes) continue;
+      for (const attr of Array.from(el.attributes)) {
+        const name = attr.name.toLowerCase();
+        if (name.startsWith('on') || name === 'ping') {
+          el.removeAttribute(attr.name);
+        } else if (name === 'style') {
+          const safeStyle = sanitizeInlineStyle(attr.value);
+          if (!safeStyle) el.removeAttribute(attr.name);
+          else if (safeStyle !== attr.value) el.setAttribute(attr.name, safeStyle);
+        }
+      }
+    }
+  }
+
+  function hardenRenderedLinks(root, { assetCtx = null, onOpenFile = null } = {}) {
+    if (!root) return;
+    for (const a of root.querySelectorAll('a')) {
+      const href = (a.getAttribute('href') || '').trim();
+      if (!href || /^(?:javascript|vbscript):/i.test(href)) {
+        a.removeAttribute('href');
+        continue;
+      }
+      if (typeof onOpenFile === 'function' && !/^(?:https?:|mailto:|tel:|data:|#)/i.test(href)) {
+        const resolvedLink = resolveMarkdownAssetUrl(href, assetCtx || {});
+        if (resolvedLink?.kind === 'local' && resolvedLink.filePath) {
+          a.title = resolvedLink.filePath;
+          a.addEventListener('click', (e) => {
+            e.preventDefault();
+            onOpenFile(resolvedLink.filePath);
+          });
+          continue;
+        }
+        a.removeAttribute('href');
+        continue;
+      }
+      if (!href.startsWith('#')) {
+        a.setAttribute('target', '_blank');
+        a.setAttribute('rel', 'noopener noreferrer');
+      }
+    }
+  }
+
   global.WSShared = {
     EXT_CATEGORY_MAP,
     apiFetch,
@@ -266,8 +348,13 @@
     readEditableDomText,
     classifyClientExt,
     normalizeMixedPath,
+    pathToFileUri,
     resolveMarkdownAssetUrl,
     rewriteSrcsetAttribute,
     sanitizeInlineStyle,
+    RICH_HTML_SANITIZE_CONFIG,
+    sanitizeRichHtml,
+    cleanSanitizedFragment,
+    hardenRenderedLinks,
   };
 })(window);

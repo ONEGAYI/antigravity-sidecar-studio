@@ -13,7 +13,16 @@
     renderXlsxPreview,
     createTrajectoryController,
   } = global.WSModules || {};
-  const { apiFetch, createHttpError, escapeHtml, classifyClientExt } = global.WSShared;
+  const {
+    apiFetch,
+    createHttpError,
+    escapeHtml,
+    classifyClientExt,
+    pathToFileUri,
+    sanitizeRichHtml,
+    cleanSanitizedFragment,
+    hardenRenderedLinks,
+  } = global.WSShared;
 
   const $ = (id) => document.getElementById(id);
   const WSIcons = global.WSIcons;
@@ -91,6 +100,7 @@
     gitFileMap: new Map(),
     gitDirMap: new Map(),
     gitStatusSeq: 0,
+    gitStatusRoot: '',
     lastSearchItems: [],
     activeFile: null,
     loadedBaseVersion: '', loadedBaseMtimeMs: null, loadedBaseSig: '',
@@ -626,6 +636,13 @@
     trajectoryCtrl.setVisible(mode === 'trajectory');
   }
 
+  function resetTreeState({ clearSearch = true } = {}) {
+    state.expandedDirs.clear();
+    state.dirCache.clear();
+    state.watchRev = 0;
+    if (clearSearch) state.lastSearchItems = [];
+  }
+
   async function switchTreeSource(nextSource, { expandTree = false } = {}) {
     const target = nextSource === 'brain' ? 'brain' : 'workspace';
     const sourceChanged = state.treeSource !== target;
@@ -638,10 +655,7 @@
 
     if (target === 'brain') {
       if (sourceChanged || !state.brainRoot?.path) {
-        state.expandedDirs.clear();
-        state.dirCache.clear();
-        state.watchRev = 0;
-        state.lastSearchItems = [];
+        resetTreeState();
       }
       await refreshBrainRoot();
       await reloadExpandedDirs();
@@ -649,10 +663,7 @@
     }
 
     if (sourceChanged) {
-      state.expandedDirs.clear();
-      state.dirCache.clear();
-      state.watchRev = 0;
-      state.lastSearchItems = [];
+      resetTreeState();
       await reloadExpandedDirs();
     }
   }
@@ -834,20 +845,32 @@
     }
   }
 
+  function clearGitStatusState() {
+    state.gitStatus = { isGitRepo: false, branch: '', dirtyCount: 0, fileStatuses: {}, dirStatuses: {}, truncated: false };
+    state.gitFileMap.clear();
+    state.gitDirMap.clear();
+  }
+
   async function refreshGitStatus(rootPath = state.activeRoot) {
     const seq = ++state.gitStatusSeq;
     if (!rootPath) {
-      state.gitStatus = { isGitRepo: false, branch: '', dirtyCount: 0, fileStatuses: {}, dirStatuses: {}, truncated: false };
-      state.gitFileMap.clear();
-      state.gitDirMap.clear();
+      clearGitStatusState();
+      state.gitStatusRoot = '';
       syncTreeGitUi();
       return;
+    }
+    if (pathKey(rootPath) !== pathKey(state.gitStatusRoot)) {
+      clearGitStatusState();
+      state.gitStatusRoot = rootPath;
+      syncTreeGitUi();
     }
     try {
       const res = await getJson(
         `/api/workspace/git-status?root=${encodeURIComponent(rootPath)}&workspaceGen=${encodeURIComponent(state.workspaceGen)}`
       );
-      if (seq !== state.gitStatusSeq || pathKey(rootPath) !== pathKey(state.activeRoot)) return;
+      if (seq !== state.gitStatusSeq || state.treeSource === 'brain' || pathKey(rootPath) !== pathKey(state.activeRoot)) {
+        return;
+      }
       const next = {
         isGitRepo: Boolean(res?.isGitRepo),
         branch: String(res?.branch || ''),
@@ -857,6 +880,7 @@
         truncated: Boolean(res?.truncated),
       };
       state.gitStatus = next;
+      state.gitStatusRoot = rootPath;
       state.gitFileMap = new Map();
       for (const [k, v] of Object.entries(next.fileStatuses)) {
         state.gitFileMap.set(k, v);
@@ -870,6 +894,9 @@
       syncTreeGitUi();
     } catch {
       if (seq !== state.gitStatusSeq) return;
+      clearGitStatusState();
+      state.gitStatusRoot = '';
+      syncTreeGitUi();
     }
   }
 
@@ -1200,15 +1227,6 @@
     } catch {}
     showToast(t('common.clipboardBlocked'));
     return false;
-  }
-
-  function pathToFileUri(filePath) {
-    const raw = String(filePath || '').trim();
-    if (!raw) return '';
-    if (/^file:\/\//i.test(raw)) return raw;
-    const slash = raw.replace(/\\/g, '/');
-    const prefix = slash.startsWith('/') ? 'file://' : 'file:///';
-    return prefix + encodeURI(slash).replace(/#/g, '%23').replace(/\?/g, '%3F');
   }
 
   function openInNativeTab(file) {
@@ -1649,7 +1667,7 @@
       toolbarEl: subtoolbar,
       capabilities: state.capabilities,
       conversationId: state.conversationId,
-      workspaceRoot: state.activeRoot,
+      workspaceRoot: resolvePreviewAssetRoot(file),
       getWorkspaceGen: () => state.workspaceGen,
       prevState,
       showToast,
@@ -1845,6 +1863,22 @@
     return String(p || '').replace(/[\\/]+$/, '');
   }
 
+  function resolvePreviewAssetRoot(file) {
+    const wsMatch = findContainingRoot(file?.path);
+    if (wsMatch?.path) return wsMatch.path;
+    const fk = stripTrailingSlashes(pathKey(file?.path));
+    const brainKey = stripTrailingSlashes(pathKey(state.brainRoot?.path));
+    if (fk && brainKey && (fk === brainKey || fk.startsWith(`${brainKey}/`))) {
+      return state.brainRoot.path;
+    }
+    if (file?.accessScope === 'brain' || file?.accessScope === 'cross-conv-brain') {
+      const normalized = String(file.path || '').replace(/\\/g, '/');
+      const m = /^(.*\/brain\/[^/]+)(?:\/|$)/i.exec(normalized);
+      if (m?.[1]) return m[1];
+    }
+    return state.treeSource === 'brain' ? (state.brainRoot?.path || '') : state.activeRoot;
+  }
+
   function findContainingRoot(filePath) {
     const fk = stripTrailingSlashes(pathKey(filePath));
     if (!fk) return null;
@@ -1869,24 +1903,21 @@
     if (appearanceBeforeHydration) treeTouchedBeforeHydration = true;
     setTreeCollapsed(false);
 
+    const prevTreeSource = state.treeSource;
+    const prevActiveRoot = state.activeRoot;
     let matchedRoot = findContainingRoot(file.path);
     if (matchedRoot) {
       if (state.treeSource !== 'workspace') {
         state.treeSource = 'workspace';
         syncModeTabUi();
         syncRootSelectorUi();
-        state.expandedDirs.clear();
-        state.dirCache.clear();
-        state.watchRev = 0;
-        state.lastSearchItems = [];
+        resetTreeState();
       }
       if (pathKey(matchedRoot.path) !== pathKey(state.activeRoot)) {
         state.activeRoot = matchedRoot.path;
         const sel = $('rootSelector');
         if (sel) sel.value = matchedRoot.path;
-        state.expandedDirs.clear();
-        state.dirCache.clear();
-        state.watchRev = 0;
+        resetTreeState();
       }
     } else {
       const brain = state.brainRoot?.path ? state.brainRoot : await refreshBrainRoot();
@@ -1897,10 +1928,7 @@
           state.treeSource = 'brain';
           syncModeTabUi();
           syncRootSelectorUi();
-          state.expandedDirs.clear();
-          state.dirCache.clear();
-          state.watchRev = 0;
-          state.lastSearchItems = [];
+          resetTreeState();
         }
       } else {
         showToast(t('tree.fileOutside'));
@@ -1964,6 +1992,11 @@
     }
 
     await renderTree();
+    if (state.treeSource === 'brain') {
+      if (prevTreeSource !== 'brain') void refreshGitStatus('');
+    } else if (prevTreeSource !== 'workspace' || pathKey(prevActiveRoot) !== pathKey(matchedRoot.path)) {
+      void refreshGitStatus(matchedRoot.path);
+    }
     const targetRow = Array.from($('treeContainer').querySelectorAll('.ws-tree-row')).find(
       (r) => pathKey(r.dataset.path) === targetKey
     );
@@ -3086,9 +3119,7 @@
       if (!state.roots.some((r) => r.path === state.activeRoot)) {
         state.activeRoot = state.roots[0]?.path || '';
         if (state.treeSource === 'workspace') {
-          state.expandedDirs.clear();
-          state.dirCache.clear();
-          state.watchRev = 0;
+          resetTreeState();
         }
       }
       if (state.activeRoot) sel.value = state.activeRoot;
@@ -3107,9 +3138,7 @@
 
   $('rootSelector').addEventListener('change', async (e) => {
     state.activeRoot = e.target.value;
-    state.expandedDirs.clear();
-    state.dirCache.clear();
-    state.watchRev = 0;
+    resetTreeState();
     await reloadExpandedDirs();
   });
 
@@ -3179,34 +3208,10 @@
   function renderMarkdownSafe(mdText) {
     const raw = String(mdText || '').trim();
     if (!raw) return `<p>${escapeHtml(t('update.noNotes'))}</p>`;
-    let html = '';
-    if (global.marked?.parse) {
-      html = global.marked.parse(raw, { gfm: true, breaks: true });
-    } else {
-      html = `<pre>${escapeHtml(raw)}</pre>`;
-    }
-    if (global.DOMPurify?.sanitize) {
-      html = global.DOMPurify.sanitize(html, {
-        FORCE_BODY: true,
-        FORBID_TAGS: ['script'],
-        ADD_TAGS: ['iframe', 'style', 'form'],
-        ADD_ATTR: ['target', 'rel'],
-      });
-    }
-    return html;
-  }
-
-  function hardenRenderedLinks(container) {
-    if (!container) return;
-    for (const a of container.querySelectorAll('a')) {
-      const href = (a.getAttribute('href') || '').trim();
-      if (!href || /^(?:javascript|vbscript):/i.test(href)) {
-        a.removeAttribute('href');
-      } else if (!href.startsWith('#')) {
-        a.setAttribute('target', '_blank');
-        a.setAttribute('rel', 'noopener noreferrer');
-      }
-    }
+    const parsed = global.marked?.parse
+      ? global.marked.parse(raw, { gfm: true, breaks: true })
+      : `<pre>${escapeHtml(raw)}</pre>`;
+    return sanitizeRichHtml(parsed);
   }
 
   function formatAssetSize(bytes) {
@@ -3466,6 +3471,7 @@
     const changelogEl = $('updateChangelogBody');
     if (st.latest?.changelog) {
       changelogEl.innerHTML = renderMarkdownSafe(st.latest.changelog);
+      cleanSanitizedFragment(changelogEl);
       hardenRenderedLinks(changelogEl);
     } else if (st.latest) {
       changelogEl.textContent = t('update.releaseNoNotes', { version: st.latest.tagName || st.latest.version });
@@ -3931,6 +3937,10 @@
     const initialFileParam = params.get('file') || params.get('uri') || params.get('path') || '';
     state.hasInitialFileParam = Boolean(initialFileParam);
 
+    const seededUris = Array.isArray(state.healthSnapshot?.roots)
+      ? state.healthSnapshot.roots.map((r) => r?.uri || r?.path).filter(Boolean)
+      : [];
+
     if (global.sidecar?.getWorkspaceUris) {
       global.sidecar.onWorkspaceChange((uris) => {
         applyWorkspaceUris(uris);
@@ -3939,15 +3949,15 @@
       const initialUris = await Promise.race([
         Promise.resolve()
           .then(() => global.sidecar.getWorkspaceUris())
-          .catch(() => []),
+          .catch(() => null),
         new Promise((resolveTimeout) => {
           syncTimer = setTimeout(() => resolveTimeout(null), 1000);
         }),
       ]);
       if (syncTimer) clearTimeout(syncTimer);
-      await applyWorkspaceUris(Array.isArray(initialUris) ? initialUris : []);
+      await applyWorkspaceUris(Array.isArray(initialUris) ? initialUris : seededUris);
     } else {
-      await applyWorkspaceUris([]);
+      await applyWorkspaceUris(seededUris);
     }
 
     if (initialFileParam) {

@@ -34,7 +34,14 @@ async function bootStudio({ sidecarImpl, onRegister, responses = {} }, runCheck)
         if (onRegister) return reply(onRegister(payload));
         return reply({ roots: [], generation: registerCalls.length });
       }
-      if (path === '/api/health') return reply({ vendorReady: false, converters: {}, generation: 1 });
+      if (path === '/api/health') {
+        return reply({
+          vendorReady: false,
+          converters: {},
+          generation: 1,
+          ...(Object.hasOwn(responses, '/api/health') ? responses['/api/health'] : {}),
+        });
+      }
       if (path === '/api/update/status') return reply({ success: true, autoCheck: false });
       if (path === '/api/ui/prefs') return reply({ success: true, prefs: {} });
       if (path === '/api/doc/produced') return reply({ success: true, docs: [] });
@@ -181,6 +188,40 @@ async function main() {
       assert.equal(get('treeRootMetaText').textContent, '未检测到打开的工作区');
     }
   );
+
+  // 4. Standalone & timeout fallback preserve env-seeded health.roots instead of wiping them with []
+  for (const mode of ['standalone', 'timeout']) {
+    await bootStudio(
+      {
+        sidecarImpl:
+          mode === 'timeout'
+            ? {
+                getWorkspaceUris: () => new Promise(() => {}),
+                onWorkspaceChange() {
+                  return () => {};
+                },
+              }
+            : null,
+        responses: {
+          '/api/health': {
+            roots: [{ path: '/seeded', uri: 'file:///seeded', name: 'seeded' }],
+          },
+          '/api/workspace/tree': { items: [] },
+        },
+        onRegister(payload) {
+          const uris = Array.isArray(payload.workspaceUris) ? payload.workspaceUris : [];
+          return uris.includes('file:///seeded')
+            ? { roots: [{ path: '/seeded', name: 'seeded', uri: 'file:///seeded' }], generation: 2 }
+            : { roots: [], generation: 2 };
+        },
+      },
+      async ({ get, registerCalls }) => {
+        if (mode === 'timeout') await delay(1150);
+        assert.deepEqual(registerCalls[0]?.workspaceUris, ['file:///seeded'], `${mode} must preserve seeded roots`);
+        assert.equal(get('treeRootMetaText').textContent, '根目录: seeded');
+      }
+    );
+  }
 
   console.log('[test-fork-empty-workspace-and-native] ALL PASSED');
 }

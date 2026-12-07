@@ -3,7 +3,16 @@
 
   const t = (key, params, fallback = key) => global.WSI18n?.t(key, params) ?? fallback;
 
-  const { apiFetch, createHttpError, escapeHtml, resolveMarkdownAssetUrl, rewriteSrcsetAttribute, sanitizeInlineStyle } = global.WSShared;
+  const {
+    apiFetch,
+    createHttpError,
+    escapeHtml,
+    resolveMarkdownAssetUrl,
+    rewriteSrcsetAttribute,
+    sanitizeRichHtml,
+    cleanSanitizedFragment,
+    hardenRenderedLinks,
+  } = global.WSShared;
   const codeScrollbarSelector = '.ws-md-code-scrollbar';
   const markdownControlSelector = `a, input, button, ${codeScrollbarSelector}`;
 
@@ -369,31 +378,13 @@
       const rawHtml = token?.type === 'def' ? ''
         : token && marked.parser ? marked.parser([token], renderer ? { ...marked.defaults, renderer } : undefined)
         : marked.parse(sourceText.replace(/^\uFEFF/, ''));
-      const html = global.DOMPurify.sanitize(rawHtml, {
-        FORCE_BODY: true,
-        FORBID_TAGS: ['script'],
-        ADD_TAGS: ['iframe', 'style', 'form'],
-        ADD_ATTR: ['target', 'rel', 'allow', 'allowfullscreen', 'frameborder', 'scrolling'],
-        FORBID_ATTR: ['onerror', 'onload', 'onclick', 'ping'],
-      });
+      const html = sanitizeRichHtml(rawHtml);
 
       const tpl = document.createElement('template');
       tpl.innerHTML = html;
       const frag = tpl.content;
 
-      for (const bad of frag.querySelectorAll('script')) {
-        bad.remove();
-      }
-
-      for (const el of frag.querySelectorAll('*')) {
-        if (el.hasAttribute('ping')) el.removeAttribute('ping');
-        const stVal = el.getAttribute('style');
-        if (stVal) {
-          const safeStyle = sanitizeInlineStyle ? sanitizeInlineStyle(stVal) : '';
-          if (!safeStyle) el.removeAttribute('style');
-          else if (safeStyle !== stVal) el.setAttribute('style', safeStyle);
-        }
-      }
+      cleanSanitizedFragment(frag);
 
       const assetCtx = {
         filePath: file?.path || '',
@@ -435,30 +426,10 @@
         if (!img.hasAttribute('loading')) img.setAttribute('loading', 'lazy');
       }
 
-      for (const a of frag.querySelectorAll('a')) {
-        const href = (a.getAttribute('href') || '').trim();
-        if (!href || /^(?:javascript|vbscript):/i.test(href)) {
-          a.removeAttribute('href');
-          continue;
-        }
-        if (/^(?:https?:|mailto:|tel:|data:|#)/i.test(href)) {
-          if (!href.startsWith('#')) {
-            a.setAttribute('target', '_blank');
-            a.setAttribute('rel', 'noopener noreferrer');
-          }
-          continue;
-        }
-        const resolvedLink = resolveMarkdownAssetUrl ? resolveMarkdownAssetUrl(href, assetCtx) : null;
-        if (resolvedLink?.kind === 'local' && resolvedLink.filePath && typeof onOpenFile === 'function') {
-          a.title = resolvedLink.filePath;
-          a.addEventListener('click', (e) => {
-            e.preventDefault();
-            onOpenFile(resolvedLink.filePath);
-          });
-        } else {
-          a.removeAttribute('href');
-        }
-      }
+      hardenRenderedLinks(frag, {
+        assetCtx,
+        onOpenFile: typeof onOpenFile === 'function' ? onOpenFile : null,
+      });
 
       if (global.hljs) {
         for (const block of frag.querySelectorAll('pre code')) {

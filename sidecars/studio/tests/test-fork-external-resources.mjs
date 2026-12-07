@@ -66,8 +66,11 @@ async function testMarkdownExternalAndLocalImages() {
       '<picture><source media="(prefers-color-scheme: dark)" srcset="assets/dark.png 1x, https://cdn.example.com/dark-2x.png 2x"><img src="assets/light.png" alt="picture-fallback"></picture>',
       '<style>.custom-note { color: red; }</style><div class="custom-note">styled</div>',
       '<iframe src="https://example.com/embed"></iframe>',
+      '<iframe src="data:text/html,<h1>inline-frame</h1>"></iframe>',
+      '<a href="data:text/plain,hello">data-link</a>',
+      '<a href="file:///C:/tmp/sample.md#sec">file-link</a>',
       '<a href="README.en.md">English</a>',
-      '<script>window.__xss=1</script><img src="x" onerror="alert(1)"><a href="javascript:alert(1)">bad</a>',
+      '<script>window.__xss=1</script><img src="x" onerror="alert(1)"><a href="javascript:alert(1)">bad</a><a href="vbscript:msgbox(1)">bad-vbs</a>',
     ].join('\n\n');
 
     const openedRelative = [];
@@ -129,8 +132,13 @@ async function testMarkdownExternalAndLocalImages() {
     assert.ok(srcsetVal.includes('/api/file/raw?'), `Local srcset URL must rewrite: ${srcsetVal}`);
     assert.ok(srcsetVal.includes('https://cdn.example.com/dark-2x.png'), `External srcset URL must stay: ${srcsetVal}`);
 
-    // 5. Inline <style>/<iframe> preserved while <script>/onerror/javascript: baseline XSS stay stripped
+    // 5. Inline <style>/<iframe> + data:/file: links preserved while <script>/onerror/javascript:/vbscript: baseline XSS stay stripped
     assert.ok(stage.querySelector('iframe[src="https://example.com/embed"]'), 'iframe tag must be allowed');
+    assert.ok(stage.querySelector('iframe[src^="data:text/html"]'), 'data: URI iframe must remain intact');
+    const dataLink = Array.from(stage.querySelectorAll('a')).find((a) => a.textContent === 'data-link');
+    assert.ok(dataLink?.getAttribute('href')?.startsWith('data:text/plain'), 'data: link href must remain intact');
+    const fileLink = Array.from(stage.querySelectorAll('a')).find((a) => a.textContent === 'file-link');
+    assert.equal(fileLink?.getAttribute('href'), 'file:///C:/tmp/sample.md#sec', 'file: link href must remain intact');
     assert.ok(stage.querySelector('style'), 'style tag must be preserved');
     assert.equal(stage.querySelector('script'), null, 'script tag baseline XSS must be stripped');
     const xImg = imgs.find((el) => el.getAttribute('alt') === null && el.getAttribute('src')?.endsWith('/x'));
@@ -139,6 +147,22 @@ async function testMarkdownExternalAndLocalImages() {
     }
     const badLink = Array.from(stage.querySelectorAll('a')).find((a) => a.textContent === 'bad');
     assert.equal(badLink?.getAttribute('href'), null);
+    const badVbsLink = Array.from(stage.querySelectorAll('a')).find((a) => a.textContent === 'bad-vbs');
+    assert.equal(badVbsLink?.getAttribute('href'), null);
+
+    // 7. file:// URI hash fragments, UNC hosts, and pathToFileUri shared helper
+    const hashRes = window.WSShared.resolveMarkdownAssetUrl('file:///C:/docs/pic%201.png#zoom=2', {
+      workspaceRoot: 'C:\\docs',
+    });
+    assert.equal(hashRes.filePath, 'C:/docs/pic 1.png');
+    assert.equal(hashRes.hash, '#zoom=2');
+    assert.ok(hashRes.url.endsWith('#zoom=2'));
+    const uncRes = window.WSShared.resolveMarkdownAssetUrl('file://fileserver/share/a%20b/chart.png#top', {
+      workspaceRoot: 'C:\\docs',
+    });
+    assert.equal(uncRes.filePath, '//fileserver/share/a b/chart.png');
+    assert.ok(uncRes.url.endsWith('#top'));
+    assert.equal(window.WSShared.pathToFileUri('\\\\fileserver\\share\\doc #1.md'), 'file://fileserver/share/doc%20%231.md');
 
     // 6. Relative link opens via onOpenFile
     const relLink = Array.from(stage.querySelectorAll('a')).find((a) => a.textContent === 'English');

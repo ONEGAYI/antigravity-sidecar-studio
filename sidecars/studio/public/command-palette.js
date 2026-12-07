@@ -417,9 +417,10 @@
 
     const ctrl = new AbortController();
     grepAbort = ctrl;
+    const effectiveScope = activeScope === 'workspace' && b.getTreeSource?.() === 'brain' ? 'brain' : activeScope;
     const params = new URLSearchParams({
       q,
-      scope: activeScope,
+      scope: effectiveScope,
       workspaceGen: String(b.getWorkspaceGen?.() ?? ''),
       conversationId: String(b.getConversationId?.() ?? ''),
       limit: '80',
@@ -432,9 +433,6 @@
         return;
       }
       params.set('root', root);
-      if (b.getTreeSource?.() === 'brain') {
-        params.set('treeScope', 'brain');
-      }
     } else {
       const src = activeScope === 'open' ? (b.getOpenTabs?.() || []) : (b.getProducedDocs?.() || []);
       const paths = src.map((f) => f?.path).filter(Boolean).slice(0, 100);

@@ -182,9 +182,6 @@ function jsonResponse(ResponseClass, payload, status = 200, extraHeaders = {}) {
 function apiErrorBody(err) {
   const body = { success: false, error: err?.message || 'Internal error' };
   if (typeof err?.code === 'string' && err.code) body.code = err.code;
-  if (typeof err?.canRequestExternalPreview === 'boolean') {
-    body.canRequestExternalPreview = err.canRequestExternalPreview;
-  }
   return body;
 }
 
@@ -272,9 +269,8 @@ export function createStudioServer({
           const parsedUrl = new URL(req.url || '/', 'http://127.0.0.1');
           if (parsedUrl.pathname === '/api/file/stream') {
             assertWorkspaceGen({ workspaceGen: parsedUrl.searchParams.get('workspaceGen') });
-            const accessOptions = previewAccessOptions(parsedUrl.searchParams.get('conversationId'));
+            const convCtx = scopeContext(parsedUrl.searchParams.get('conversationId'));
             const target = security.assertAllowedPath(parsedUrl.searchParams.get('path') || '', {
-              ...accessOptions,
               mustExist: true,
               expectFile: true,
             });
@@ -284,7 +280,7 @@ export function createStudioServer({
 
             const st = statSync(target);
             const fileVersion = computeFileVersion(target, st);
-            const scope = security.classifyAccessScope(target, accessOptions);
+            const scope = security.classifyAccessScope(target, convCtx);
             const baseHeaders = {
               'Content-Type': contentType,
               'Accept-Ranges': 'bytes',
@@ -425,18 +421,9 @@ export function createStudioServer({
     }
     return resolveConversationId(appDataDir, '').conversationId;
   };
-  const previewAccessOptions = (requestedConvId) => {
-    return {
-      appDataDir,
-      convId: effectiveConvId(requestedConvId),
-      allowCrossConvBrain: true,
-      allowExternalPreview: true,
-      allowBrainSystemGenerated: true,
-    };
-  };
-  const readScope = (access) => ({
-    assertAllowedRoot: security.assertAllowedRoot.bind(security),
-    assertAllowedPath: (file, opts) => security.assertAllowedPath(file, { ...access, ...opts }),
+  const scopeContext = (requestedConvId) => ({
+    appDataDir,
+    convId: effectiveConvId(requestedConvId),
   });
 
   const assertWorkspaceGen = (data) => {
@@ -469,7 +456,6 @@ export function createStudioServer({
         converters: caps,
         roots: security.getRoots(),
         generation: security.getGeneration(),
-        hostLockedRoots: security.hasHostLockedRoots(),
         staticAssets: staticInfo.count,
         vendorReady: missingVendorAssets.length === 0,
         missingVendorCount: missingVendorAssets.length,
@@ -479,7 +465,6 @@ export function createStudioServer({
     'GET'
   );
 
-  const BRAIN_EXCLUDED_DIRS = null;
   let activeBrainWatchPath = '';
   const syncAllWatchRoots = () => {
     const paths = security.getRootPaths();
@@ -506,7 +491,6 @@ export function createStudioServer({
         scope: 'workspace',
         rootPath: security.assertAllowedRoot(data?.root || ''),
         convId: effectiveConvId(data?.conversationId),
-        excludeNames: null,
       };
     }
     if (typeof data?.root === 'string' && data.root.trim()) {
@@ -515,7 +499,6 @@ export function createStudioServer({
         scope: 'brain',
         rootPath: requestedDir,
         convId: effectiveConvId(data?.conversationId),
-        excludeNames: BRAIN_EXCLUDED_DIRS,
       };
     }
     const brain = resolveActiveBrainRoot(data?.conversationId);
@@ -526,7 +509,6 @@ export function createStudioServer({
       scope: 'brain',
       rootPath: brain.path,
       convId: brain.convId,
-      excludeNames: BRAIN_EXCLUDED_DIRS,
     };
   };
 
@@ -581,23 +563,19 @@ export function createStudioServer({
     (data) => {
       try {
         assertWorkspaceGen(data);
-        const { scope, rootPath, convId, excludeNames } = resolveTreeScope(data);
+        const { scope, rootPath } = resolveTreeScope(data);
         const logicalRoot = (typeof data?.root === 'string' && uriToLocalPath(data.root)) || rootPath;
         const dirInput = typeof data?.dir === 'string' && data.dir.trim() ? data.dir.trim() : logicalRoot;
         const localDir = uriToLocalPath(dirInput);
         security.assertAllowedPath(dirInput, {
-          appDataDir,
-          convId,
           mustExist: true,
           expectDir: true,
-          allowBrain: true,
-          allowBrainSystemGenerated: true,
         });
         if (!localDir || !isUnderRoot(localDir, logicalRoot)) {
           throw makeHttpError(400, 'Directory is not inside the selected root');
         }
         const showIgnored = data?.showIgnored === '1' || data?.showIgnored === 'true';
-        const items = listDirectory(logicalRoot, localDir, { showIgnored, excludeNames });
+        const items = listDirectory(logicalRoot, localDir, { showIgnored });
         return jsonResponse(ResponseClass, {
           success: true,
           scope,
@@ -619,12 +597,12 @@ export function createStudioServer({
     (data) => {
       try {
         assertWorkspaceGen(data);
-        const { scope, rootPath, excludeNames } = resolveTreeScope(data);
+        const { scope, rootPath } = resolveTreeScope(data);
         const query = typeof data?.q === 'string' ? data.q : '';
         const showIgnored = data?.showIgnored === '1' || data?.showIgnored === 'true';
         const limitRaw = Number(data?.limit);
         const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(limitRaw, 1), 300) : 100;
-        const res = searchWorkspace(rootPath, query, { showIgnored, limit, excludeNames });
+        const res = searchWorkspace(rootPath, query, { showIgnored, limit });
         return jsonResponse(ResponseClass, {
           success: true,
           scope,
@@ -652,30 +630,22 @@ export function createStudioServer({
       }
       const rawLimit = Number(data?.limit);
       const limit = Number.isFinite(rawLimit) ? Math.min(300, Math.max(1, Math.floor(rawLimit))) : 80;
-      const isBrainGrep = data?.scope === 'workspace' && data?.treeScope === 'brain';
-      if (isBrainGrep) {
-        const brain = resolveTreeScope({ ...data, scope: 'brain' });
-        const brainAccess = { ...previewAccessOptions(brain.convId), convId: brain.convId };
-        const res = await searchWorkspaceContent({
-          roots: [brain.rootPath],
-          rootPath: brain.rootPath,
-          query: data?.q,
-          scope: 'brain',
-          candidatePaths: files,
-          showIgnored: data?.showIgnored === '1' || data?.showIgnored === 'true',
-          limit,
-          excludeNames: BRAIN_EXCLUDED_DIRS,
-          security: {
-            assertAllowedRoot: () => brain.rootPath,
-            assertAllowedPath: (file, opts) => security.assertAllowedPath(file, { ...brainAccess, ...opts }),
-          },
-        });
-        return jsonResponse(ResponseClass, { success: true, ...res });
-      }
+      const scope = data?.treeScope === 'brain' ? 'brain' : data?.scope;
+      const brain = scope === 'brain' ? resolveTreeScope({ ...data, scope: 'brain' }) : null;
       const res = await searchWorkspaceContent({
-        roots: security.getRootPaths(), rootPath: data?.root, query: data?.q, scope: data?.scope,
-        candidatePaths: files, showIgnored: data?.showIgnored === '1' || data?.showIgnored === 'true',
-        limit, security: readScope(previewAccessOptions(data?.conversationId)),
+        roots: brain ? [brain.rootPath] : security.getRootPaths(),
+        rootPath: brain ? brain.rootPath : data?.root,
+        query: data?.q,
+        scope,
+        candidatePaths: files,
+        showIgnored: data?.showIgnored === '1' || data?.showIgnored === 'true',
+        limit,
+        security: brain
+          ? {
+              assertAllowedRoot: () => brain.rootPath,
+              assertAllowedPath: (file, opts) => security.assertAllowedPath(file, opts),
+            }
+          : security,
       });
       return jsonResponse(ResponseClass, { success: true, ...res });
     } catch (err) {
@@ -745,9 +715,8 @@ export function createStudioServer({
     (data) => {
       try {
         assertWorkspaceGen(data);
-        const accessOptions = previewAccessOptions(data?.conversationId);
+        const convCtx = scopeContext(data?.conversationId);
         const target = security.assertAllowedPath(data?.path || '', {
-          ...accessOptions,
           mustExist: false,
         });
         if (!existsSync(target)) {
@@ -755,7 +724,7 @@ export function createStudioServer({
         }
         const st = statSync(target);
         const version = st.isFile() ? computeFileVersion(target, st) : '';
-        const scope = security.classifyAccessScope(target, accessOptions);
+        const scope = security.classifyAccessScope(target, convCtx);
         return jsonResponse(ResponseClass, {
           success: true,
           path: target,
@@ -779,9 +748,8 @@ export function createStudioServer({
     (data) => {
       try {
         assertWorkspaceGen(data);
-        const accessOptions = previewAccessOptions(data?.conversationId);
+        const convCtx = scopeContext(data?.conversationId);
         const target = security.assertAllowedPath(data?.path || '', {
-          ...accessOptions,
           mustExist: true,
           expectFile: true,
         });
@@ -816,7 +784,7 @@ export function createStudioServer({
         }
         const ext = extname(target).toLowerCase();
         const contentType = FILE_MIME_TYPES[ext] || 'application/octet-stream';
-        const scope = security.classifyAccessScope(target, accessOptions);
+        const scope = security.classifyAccessScope(target, convCtx);
         const headers = {
           'Cache-Control': 'no-store',
           'Content-Length': String(buf.length),
@@ -837,36 +805,14 @@ export function createStudioServer({
     'GET'
   );
 
-  app.api(
-    '/api/file/allow-preview',
-    (data) => {
-      try {
-        const granted = security.allowPreviewFile(data?.path || '', { appDataDir });
-        const scope = security.classifyAccessScope(granted.path, previewAccessOptions(data?.conversationId));
-        return jsonResponse(ResponseClass, {
-          success: true,
-          path: granted.path,
-          accessScope: scope?.accessScope || 'external',
-          readOnly: false,
-          canSave: true,
-          canSaveAs: true,
-          canOpenLocal: true,
-        });
-      } catch (err) {
-        return handleApiError(ResponseClass, err);
-      }
-    },
-    'POST'
-  );
-
   // POST /api/file/save
   app.api(
     '/api/file/save',
     (data) => {
       try {
         assertWorkspaceGen(data);
+        const convCtx = scopeContext(data?.conversationId);
         const target = security.assertAllowedPath(data?.path || '', {
-          ...previewAccessOptions(data?.conversationId),
           mustExist: true,
           expectFile: true,
         });
@@ -1051,8 +997,7 @@ export function createStudioServer({
         assertWorkspaceGen(data);
         const convId = effectiveConvId(data?.conversationId);
         const brainDir = security.getBrainConvDir(appDataDir, convId);
-        const pathOptions = previewAccessOptions(convId);
-        const assertSaveAsPath = (path, options) => security.assertAllowedPath(path, { ...pathOptions, ...options });
+        const assertSaveAsPath = (path, options) => security.assertAllowedPath(path, options);
         const realSource = assertSaveAsPath(data?.sourcePath || '', {
           mustExist: true,
           expectFile: true,
@@ -1073,25 +1018,32 @@ export function createStudioServer({
         const autoRename = !overwrite && data.autoRename === true;
         const assertOriginalDirectory = () => {
           const directory = assertSaveAsPath(targetDir, { expectDir: true });
-          if (directory !== targetDir) throw makeHttpError(403, 'Target directory changed during save');
+          if (normalizeCase(directory) !== normalizeCase(targetDir)) {
+            throw makeHttpError(403, 'Target directory changed during save');
+          }
         };
-        const targetStatus = (targetPath) => {
+        const resolveWriteTarget = (targetPath) => {
           assertSaveAsPath(targetPath, { mustExist: false });
           const entry = lstatSync(targetPath, { throwIfNoEntry: false });
-          if (overwrite && entry && (!entry.isFile() || realpathSync(targetPath) !== targetPath)) {
-            throw makeHttpError(403, 'Target must be a regular file at the requested path');
+          if (!entry) return { exists: false, writePath: targetPath };
+          if (!overwrite) return { exists: true, writePath: targetPath };
+          if (entry.isSymbolicLink() && !existsSync(targetPath)) {
+            return { exists: true, writePath: targetPath };
           }
-          return entry;
+          const resolved = assertSaveAsPath(targetPath, { mustExist: true, expectFile: true });
+          return { exists: true, writePath: resolved };
         };
 
         assertOriginalDirectory();
         for (let suffix = 1; suffix <= (autoRename ? 999 : 1); suffix++) {
           const name = suffix === 1 ? cleanName : stem + '_' + suffix + ext;
           const targetPath = join(targetDir, name);
-          if (targetStatus(targetPath) && !overwrite) continue;
+          const resolved = resolveWriteTarget(targetPath);
+          if (resolved.exists && !overwrite) continue;
+          const writePath = resolved.writePath;
 
           if (!ownsTemp) {
-            tmpPath = targetPath + '.' + process.pid + '.' + Date.now() + '.' +
+            tmpPath = writePath + '.' + process.pid + '.' + Date.now() + '.' +
               randomBytes(4).toString('hex') + '.ws-tmp';
             const tmpFd = openSync(tmpPath, 'wx');
             ownsTemp = true;
@@ -1104,8 +1056,11 @@ export function createStudioServer({
 
           assertOriginalDirectory();
           if (overwrite) {
-            targetStatus(targetPath);
-            renameSync(tmpPath, targetPath);
+            const latest = resolveWriteTarget(targetPath);
+            if (normalizeCase(latest.writePath) !== normalizeCase(writePath)) {
+              throw makeHttpError(409, 'Target path changed during save');
+            }
+            renameSync(tmpPath, writePath);
             ownsTemp = false;
           } else {
             // Publishing a completed file with link is atomic and preserves concurrent creations.
@@ -1117,12 +1072,12 @@ export function createStudioServer({
             }
           }
 
-          const nextSt = statSync(targetPath);
+          const nextSt = statSync(writePath);
           const root = security.getRootPaths().find((path) => isUnderRoot(targetPath, path));
           const relBase = root || (brainDir && isUnderRoot(targetPath, brainDir) ? brainDir : '');
           return jsonResponse(ResponseClass, {
             success: true,
-            path: targetPath,
+            path: writePath,
             relPath: relBase ? relative(relBase, targetPath).replace(/\\/g, '/') : name,
             name,
             mtimeMs: nextSt.mtimeMs,
@@ -1158,8 +1113,8 @@ export function createStudioServer({
     async (data) => {
       try {
         assertWorkspaceGen(data);
+        const convCtx = scopeContext(data?.conversationId);
         const target = security.assertAllowedPath(data?.path || '', {
-          ...previewAccessOptions(data?.conversationId),
           mustExist: true,
           expectFile: true,
         });
@@ -1185,7 +1140,6 @@ export function createStudioServer({
           ? Number(data.workspaceGen)
           : null;
       const target = security.assertAllowedPath(data?.path || '', {
-        ...previewAccessOptions(data?.conversationId),
         mustExist: true,
         expectFile: true,
       });
@@ -1274,9 +1228,9 @@ export function createStudioServer({
   app.api('/api/transcript/file-history', (data) => {
     try {
       assertWorkspaceGen(data);
-      const access = previewAccessOptions(data?.conversationId);
-      const res = readFileTranscriptHistory(appDataDir, access.convId, data?.file, {
-        security: readScope(access), workspaceRoots: security.getRootPaths(),
+      const convId = effectiveConvId(data?.conversationId);
+      const res = readFileTranscriptHistory(appDataDir, convId, data?.file, {
+        security, workspaceRoots: security.getRootPaths(),
       });
       return jsonResponse(ResponseClass, { success: true, ...res });
     } catch (err) {

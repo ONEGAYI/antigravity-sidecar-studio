@@ -8,23 +8,10 @@ const SEARCHABLE_CATEGORIES = new Set(['markdown', 'text', 'code']);
 const SEARCHABLE_EXTENSIONS = new Set(['.csv', '.tsv']);
 const CANDIDATE_LIMIT = 100;
 const SNIPPET_LENGTH = 240;
-const WORKSPACE_ACCESS = {
-  mustExist: false,
-  allowBrain: true,
-  allowCrossConvBrain: true,
-  allowBrainSystemGenerated: true,
-  allowExternalPreview: true,
-};
-const BRAIN_ACCESS = {
-  mustExist: false,
-  allowBrain: true,
-  allowCrossConvBrain: true,
-  allowBrainSystemGenerated: true,
-  allowExternalPreview: true,
-};
+const GREP_ACCESS = { mustExist: false };
 const READ_FLAGS = constants.O_RDONLY;
 
-async function* walkWorkspace(root, showIgnored, signal, excludeNames = null) {
+async function* walkWorkspace(root, showIgnored, signal) {
   const pending = [{ dir: root, relPrefix: '' }];
   const visited = new Set();
   while (pending.length && !signal?.aborted) {
@@ -34,13 +21,11 @@ async function* walkWorkspace(root, showIgnored, signal, excludeNames = null) {
       const canonical = await realpath(dir);
       if (visited.has(normalizeCase(canonical))) continue;
       const relSegs = relPrefix ? relPrefix.split('/') : [];
-      if (excludeNames && relSegs.some((seg) => excludeNames.has(seg))) continue;
       if (!showIgnored && relSegs.some(isIgnoredName)) continue;
       visited.add(normalizeCase(canonical));
       entries = await readdir(canonical, { withFileTypes: true });
       for (const entry of entries) {
         if (signal?.aborted) return;
-        if (excludeNames?.has(entry.name)) continue;
         if (!showIgnored && isIgnoredName(entry.name)) continue;
         const file = path.join(dir, entry.name);
         const childRel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
@@ -123,7 +108,7 @@ function boundedInteger(value, fallback, min) {
 
 export async function searchWorkspaceContent({
   roots = [], rootPath = '', query, scope = 'workspace', candidatePaths = [], showIgnored = false,
-  limit = 80, maxFiles = 600, maxFileBytes = 512 * 1024, excludeNames = null, security, signal,
+  limit = 80, maxFiles = 600, maxFileBytes = 512 * 1024, security, signal,
 } = {}) {
   const started = Date.now();
   if (typeof query !== 'string' || !query.trim() || query.length > 200) {
@@ -142,8 +127,7 @@ export async function searchWorkspaceContent({
   maxFileBytes = boundedInteger(maxFileBytes, 512 * 1024, 0);
   const treeWalk = scope === 'workspace' || scope === 'brain';
   const root = treeWalk ? security.assertAllowedRoot(rootPath) : '';
-  const candidates = treeWalk ? walkWorkspace(root, showIgnored, signal, excludeNames) : candidatePaths.slice(0, CANDIDATE_LIMIT);
-  const access = scope === 'brain' ? BRAIN_ACCESS : treeWalk ? WORKSPACE_ACCESS : { mustExist: false, allowExternalPreview: true };
+  const candidates = treeWalk ? walkWorkspace(root, showIgnored, signal) : candidatePaths.slice(0, CANDIDATE_LIMIT);
   const needle = query.toLowerCase();
   const matches = [];
   const seen = new Set();
@@ -158,7 +142,7 @@ export async function searchWorkspaceContent({
     const treeRelPath = typeof entry === 'object' && entry ? entry.relPath : '';
     let file;
     try {
-      file = security.assertAllowedPath(candidate, access);
+      file = security.assertAllowedPath(candidate, GREP_ACCESS);
     } catch {
       continue;
     }

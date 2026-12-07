@@ -146,7 +146,7 @@ export function readFileTranscriptHistory(appDataDir, requestedId, targetPath, {
 
   const { conversationId, source } = resolveConversationId(appDataDir, requestedId);
   const authorize = (file) => security.assertAllowedPath(file, {
-    appDataDir, convId: conversationId, allowExternalPreview: true, mustExist: false,
+    mustExist: false,
   });
   const file = authorize(targetPath);
   const response = { conversationId, source, file, entries: [] };
