@@ -16,10 +16,6 @@
     return out;
   }
 
-  try {
-    Object.freeze(Object.prototype);
-  } catch {}
-
   const MAX_XLSX_PARSE_BYTES = 32 * 1024 * 1024;
 
   function decodeCsvBuffer(buf) {

@@ -1223,7 +1223,7 @@
   }
 
   async function openInLocalApp(file, triggerBtn = null) {
-    if (!file?.path || file.canOpenLocal === false) return false;
+    if (!file?.path) return false;
     if (state.localOpenInFlight) return false;
     state.localOpenInFlight = true;
     syncPreviewAccessUi(state.activeFile);
@@ -1353,7 +1353,7 @@
     if (accessBadge) {
       const scope = file?.accessScope || '';
       accessBadge.classList.remove('is-external');
-      if (scope === 'external-preview') {
+      if (scope === 'external' || scope === 'external-preview') {
         accessBadge.textContent = t('preview.externalBadge');
         accessBadge.title = t('preview.externalTitle');
         accessBadge.classList.add('is-external');
@@ -1374,11 +1374,8 @@
     }
     const openLocalBtn = $('previewOpenLocalBtn');
     if (openLocalBtn) {
-      const blockedLocal = file?.canOpenLocal === false;
-      openLocalBtn.disabled = blockedLocal || state.localOpenInFlight;
-      openLocalBtn.title = blockedLocal
-        ? t('preview.openLocalUnavailable')
-        : t('preview.openLocalTitle');
+      openLocalBtn.disabled = !file?.path || state.localOpenInFlight;
+      openLocalBtn.title = t('preview.openLocalTitle');
       fileMenu.syncAccess();
     }
   }
@@ -1469,7 +1466,7 @@
     const activePill = $('producedList')?.querySelector('.ws-doc-pill.is-active');
     activePill?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
 
-    if (!file.mtimeMs || !file.version || !file.accessScope || file.awaitingExternalAuth) {
+    if (!file.mtimeMs || !file.version || !file.accessScope) {
       const requestedRoots = state.roots;
       state.previewStatSeq = openSeq;
       try {
@@ -1505,10 +1502,9 @@
           file.size = stData.size;
           file.version = stData.version || '';
           file.accessScope = stData.accessScope || '';
-          file.canSave = stData.canSave;
-          file.canSaveAs = stData.canSaveAs;
-          file.canOpenLocal = stData.canOpenLocal;
-          file.awaitingExternalAuth = false;
+          file.canSave = true;
+          file.canSaveAs = true;
+          file.canOpenLocal = true;
           setFileBase(file);
           upsertOpenTab(file);
           syncPreviewAccessUi(file);
@@ -1516,12 +1512,6 @@
       } catch (statErr) {
         runCleanups();
         if (openSeq !== state.previewOpenSeq) return;
-        if (statErr?.status === 403 && statErr.code === 'OUTSIDE_WORKSPACE' && statErr.canRequestExternalPreview) {
-          file.awaitingExternalAuth = true;
-          file.canOpenLocal = false;
-          upsertOpenTab(file);
-          syncPreviewAccessUi(file);
-        }
         renderPreviewErrorCard(stage, statErr, file);
         return;
       } finally {
@@ -1675,8 +1665,8 @@
         }
         cleanups.push(fn);
       },
-      onSaveFile: file.canSave === false ? null : saveFile,
-      onSaveAsFile: file.canSaveAs === false ? null : saveAsFile,
+      onSaveFile: saveFile,
+      onSaveAsFile: saveAsFile,
       onSendToAgent: sendToAgent,
       onStatusBadge: (label) => {
         if (openSeq !== state.previewOpenSeq) return;
@@ -1813,73 +1803,18 @@
     } else {
       const actions = document.createElement('div');
       actions.className = 'ws-error-actions';
-
-      if (err?.status === 403 && err.code === 'OUTSIDE_WORKSPACE'
-        && err.canRequestExternalPreview === true && file?.path) {
-        title.textContent = t('preview.grantTitle');
-        desc.textContent = t('preview.grantHelp');
-
-        const pathBox = document.createElement('div');
-        pathBox.className = 'ws-error-path-box';
-        pathBox.textContent = file.path;
-        card.appendChild(pathBox);
-
-        const openSeq = state.previewOpenSeq;
-        const confirmBtn = document.createElement('button');
-        confirmBtn.type = 'button';
-        confirmBtn.id = 'wsConfirmExternalPreviewBtn';
-        confirmBtn.className = 'ws-btn-primary ws-btn-xs';
-        confirmBtn.textContent = t('preview.grantButton');
-        confirmBtn.addEventListener('click', async () => {
-          if (confirmBtn.disabled || openSeq !== state.previewOpenSeq) return;
-          confirmBtn.disabled = true;
-          confirmBtn.textContent = t('preview.grantPending');
-
-          let grantData;
-          try {
-            const res = await apiFetch('/api/file/allow-preview', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ path: file.path }),
-            });
-            if (openSeq !== state.previewOpenSeq) return;
-            if (!res.ok) {
-              const grantErr = await createHttpError(res, t('preview.grantError'));
-              grantErr.canRequestExternalPreview = false;
-              throw grantErr;
-            }
-            grantData = await res.json();
-          } catch (grantErr) {
-            if (openSeq !== state.previewOpenSeq) return;
-            file.awaitingExternalAuth = false;
-            upsertOpenTab(file);
-            renderPreviewErrorCard(stage, grantErr, file);
-            return;
-          }
-
-          if (openSeq !== state.previewOpenSeq) return;
-          const previousKey = pathKey(file.path);
-          file.path = grantData?.path || file.path;
-          if (pathKey(file.path) !== previousKey) {
-            state.openTabs = state.openTabs.filter((tab) => pathKey(tab.path) !== previousKey);
-          }
-          file.version = '';
-          file.accessScope = 'external-preview';
-          file.canSave = false;
-          file.canSaveAs = false;
-          file.canOpenLocal = false;
-          file.awaitingExternalAuth = false;
-          upsertOpenTab(file);
-          showToast(t('preview.granted'), 2000);
-          await openFilePreview(file, { skipDirtyCheck: true });
-        });
-        actions.appendChild(confirmBtn);
-      } else {
-        title.textContent = t('preview.failed');
-        desc.textContent = msg;
-      }
+      title.textContent = t('preview.failed');
+      desc.textContent = msg;
 
       if (file?.path) {
+        const localOpenBtn = document.createElement('button');
+        localOpenBtn.type = 'button';
+        localOpenBtn.className = 'ws-btn-ghost ws-btn-xs';
+        localOpenBtn.textContent = t('preview.openLocal');
+        localOpenBtn.title = t('preview.openLocalTitle');
+        localOpenBtn.addEventListener('click', () => openInLocalApp(file, localOpenBtn));
+        actions.appendChild(localOpenBtn);
+
         const copyBtn = document.createElement('button');
         copyBtn.type = 'button';
         copyBtn.className = 'ws-btn-ghost ws-btn-xs';
@@ -3040,7 +2975,7 @@
   }
 
   async function pollActiveFileStat() {
-    if (state.statPollInFlight || !state.activeFile?.path || state.activeFile.awaitingExternalAuth) return;
+    if (state.statPollInFlight || !state.activeFile?.path) return;
     if (state.previewStatSeq === state.previewOpenSeq) return;
     const targetPath = state.activeFile.path;
     const targetSeq = state.previewOpenSeq;
@@ -3058,7 +2993,6 @@
         state.previewOpenSeq !== targetSeq ||
         requestedRoots !== state.roots ||
         !state.activeFile ||
-        state.activeFile.awaitingExternalAuth ||
         pathKey(state.activeFile.path) !== pathKey(targetPath)
       ) {
         return;
@@ -3135,7 +3069,6 @@
           file.canSave = undefined;
           file.canSaveAs = undefined;
           file.canOpenLocal = undefined;
-          file.awaitingExternalAuth = false;
         }
         renderProducedStrip();
       }
@@ -3254,7 +3187,10 @@
     }
     if (global.DOMPurify?.sanitize) {
       html = global.DOMPurify.sanitize(html, {
-        FORBID_TAGS: ['iframe', 'object', 'embed', 'form', 'script', 'style'],
+        FORCE_BODY: true,
+        FORBID_TAGS: ['script'],
+        ADD_TAGS: ['iframe', 'style', 'form'],
+        ADD_ATTR: ['target', 'rel'],
       });
     }
     return html;
@@ -3263,12 +3199,12 @@
   function hardenRenderedLinks(container) {
     if (!container) return;
     for (const a of container.querySelectorAll('a')) {
-      const href = a.getAttribute('href') || '';
-      if (/^https?:\/\//i.test(href)) {
+      const href = (a.getAttribute('href') || '').trim();
+      if (!href || /^(?:javascript|vbscript):/i.test(href)) {
+        a.removeAttribute('href');
+      } else if (!href.startsWith('#')) {
         a.setAttribute('target', '_blank');
         a.setAttribute('rel', 'noopener noreferrer');
-      } else {
-        a.removeAttribute('href');
       }
     }
   }

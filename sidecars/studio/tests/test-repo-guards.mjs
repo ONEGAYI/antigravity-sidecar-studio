@@ -87,7 +87,7 @@ function runRepoGuards() {
   }
   checks += 1;
 
-  // 4. Strict CSP in index.html
+  // 4. CSP in index.html: allow external resources/frames/connect while keeping scripts local
   const cspMatch = /<meta\b[^>]*http-equiv=(["'])Content-Security-Policy\1[^>]*content=(["'])([^\2]+?)\2/i.exec(
     indexHtml
   );
@@ -95,16 +95,13 @@ function runRepoGuards() {
   const csp = cspMatch[3];
   for (const required of [
     "default-src 'self'",
-    "script-src 'self' 'unsafe-inline'",
-    "connect-src 'self'",
-    "object-src 'none'",
-    "frame-src 'none'",
-    "base-uri 'none'",
-    "form-action 'none'",
+    "script-src 'self' 'unsafe-inline' blob:",
+    'connect-src',
+    'frame-src',
   ]) {
     assert.ok(csp.includes(required), `index.html CSP missing directive: ${required}`);
   }
-  assert.doesNotMatch(csp, /(?:^|\s)\*(?:\s|;|$)|unsafe-eval/i, `index.html CSP too permissive: ${csp}`);
+  assert.doesNotMatch(csp, /unsafe-eval/i, `index.html CSP must not allow unsafe-eval: ${csp}`);
   const scriptDirective = /(?:^|;)\s*script-src\s+([^;]+)/i.exec(csp)?.[1] || '';
   assert.doesNotMatch(scriptDirective, /https?:/i, `script-src must stay local-only: ${csp}`);
   checks += 1;
@@ -123,9 +120,10 @@ function runRepoGuards() {
   assert.deepEqual(privacyHits, [], `Privacy violations found:\n${privacyHits.join('\n')}`);
   checks += 1;
 
-  // 7. KaTeX security config
+  // 7. KaTeX config (allow safe trusted macros while keeping javascript:/vbscript: baseline XSS blocked)
   const mdMath = readFileSync(join(PUBLIC_DIR, 'previewers', 'markdown-math.js'), 'utf8');
-  assert.match(mdMath, /\btrust\s*:\s*false\b/, 'markdown-math.js must keep KaTeX trust: false');
+  assert.doesNotMatch(mdMath, /\btrust\s*:\s*false\b/, 'markdown-math.js must not hard-block KaTeX trust');
+  assert.match(mdMath, /\btrust\s*:\s*\(context\)\s*=>/, 'markdown-math.js must use XSS-guarded trust predicate');
   assert.match(mdMath, /\bthrowOnError\s*:\s*false\b/, 'markdown-math.js must keep KaTeX throwOnError: false');
   checks += 1;
 

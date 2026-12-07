@@ -178,10 +178,10 @@ function normalizeMirrorInput(raw) {
   try {
     parsed = new URL(trimmed);
   } catch {
-    throw makeUpdaterError(400, '自定义镜像地址格式无效，请输入完整 HTTPS URL');
+    throw makeUpdaterError(400, '自定义镜像地址格式无效，请输入完整 URL');
   }
-  if (parsed.protocol !== 'https:') {
-    throw makeUpdaterError(400, '出于安全限制，自定义镜像地址必须使用 https:// 协议');
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw makeUpdaterError(400, '自定义镜像地址仅支持 http:// 或 https:// 协议');
   }
   return trimmed;
 }
@@ -953,30 +953,15 @@ export class PluginUpdater {
     return this.getStatus();
   }
 
-  #isLocalTestOrigin(urlObj) {
-    const host = urlObj.hostname.toLowerCase();
-    return (
-      (host === '127.0.0.1' || host === 'localhost') &&
-      this.#allowedHosts.has(host) &&
-      (this.#apiBaseUrl.startsWith('http://') || this.#webBaseUrl.startsWith('http://'))
-    );
-  }
-
-  #assertAllowedDownloadUrl(rawUrl, extraHosts = []) {
+  #assertAllowedDownloadUrl(rawUrl) {
     let parsed;
     try {
       parsed = new URL(rawUrl);
     } catch {
       throw makeUpdaterError(400, `无效的下载地址: ${rawUrl}`);
     }
-    const host = parsed.hostname.toLowerCase();
-    const allowHttpLocal = this.#isLocalTestOrigin(parsed);
-    if (parsed.protocol !== 'https:' && !allowHttpLocal) {
-      throw makeUpdaterError(403, `拒绝非 HTTPS 下载地址: ${rawUrl}`);
-    }
-    const allowed = this.#allowedHosts.has(host) || extraHosts.includes(host);
-    if (!allowed) {
-      throw makeUpdaterError(403, `下载地址域名不在允许列表内: ${host}`);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      throw makeUpdaterError(403, `不支持的下载协议: ${parsed.protocol}`);
     }
     return parsed;
   }
@@ -1356,8 +1341,6 @@ export class PluginUpdater {
             `SHA-256 校验失败（期望 ${release.sha256.slice(0, 12)}...，实际 ${actualSha.slice(0, 12)}...）`
           );
         }
-      } else if (effectiveMirror) {
-        throw new Error('自定义镜像更新必须有官方 SHA-256 校验值');
       }
 
       job.state = 'extracting';
@@ -1670,12 +1653,6 @@ export class PluginUpdater {
     if (installMode === 'offline-zip') {
       if (!latest.downloadUrl) {
         throw makeUpdaterError(400, '最新 Release 未包含可用的离线安装包资产');
-      }
-      if (effectiveMirror && !latest.sha256) {
-        throw makeUpdaterError(
-          400,
-          '使用自定义镜像时必须具备官方 SHA-256 校验值；当前版本缺少校验信息，已拒绝下载'
-        );
       }
     }
 

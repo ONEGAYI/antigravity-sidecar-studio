@@ -10,7 +10,7 @@
     "node": ">=20.0.0"
   },
   "scripts": {
-    "test": "node server.mjs --test && node tests/test-repo-guards.mjs && node tests/test-v2-backend.mjs && node tests/test-v2-frontend.mjs && node tests/test-sticky-code-scrollbar.mjs && node tests/test-fork-external-resources.mjs && node tests/test-fork-git-status.mjs && node tests/test-fork-junction-entry.mjs && node tests/test-fork-empty-workspace-and-native.mjs && node tests/test-fork-brain-workspace-tab.mjs",
+    "test": "node server.mjs --test && node tests/test-repo-guards.mjs && node tests/test-v2-backend.mjs && node tests/test-v2-frontend.mjs && node tests/test-sticky-code-scrollbar.mjs && node tests/test-fork-external-resources.mjs && node tests/test-fork-git-status.mjs && node tests/test-fork-junction-entry.mjs && node tests/test-fork-empty-workspace-and-native.mjs && node tests/test-fork-brain-workspace-tab.mjs && node tests/test-fork-unrestricted-access.mjs",
     "test:prop": "node tests/run-property-tests.mjs",
     "bench": "node tests/bench-hotpaths.mjs"
   },

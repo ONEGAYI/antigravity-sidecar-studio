@@ -99,7 +99,7 @@ export function listDirectory(rootPath, dirPath, { showIgnored = false, excludeN
       const lst = lstatSync(fullPath);
       if (lst.isSymbolicLink()) {
         const realTarget = realpathSync(fullPath);
-        if (!isUnderRoot(realTarget, rootReal) || isExcludedPath(rootReal, realTarget, excludeNames)) continue;
+        if (isExcludedPath(rootReal, realTarget, excludeNames)) continue;
         const st = statSync(realTarget);
         isDir = st.isDirectory();
         size = st.size;
@@ -205,7 +205,7 @@ export function searchWorkspace(
       if (isSym) {
         try {
           realTarget = realpathSync(fullPath);
-          if (!isUnderRoot(realTarget, rootReal) || isExcludedPath(rootReal, realTarget, excludeNames)) continue;
+          if (isExcludedPath(rootReal, realTarget, excludeNames)) continue;
           const st = statSync(realTarget);
           isDir = st.isDirectory();
           size = st.size;
@@ -251,12 +251,10 @@ export function searchWorkspace(
       if (isDir) {
         try {
           const dirReal = isSym ? realTarget : join(node.dirReal, entry.name);
-          if (!isSym || isUnderRoot(dirReal, rootReal)) {
-            const dKey = normalizeCase(dirReal);
-            if (!visitedDirs.has(dKey)) {
-              visitedDirs.add(dKey);
-              queue.push({ dir: fullPath, dirReal, relPrefix: relPath });
-            }
+          const dKey = normalizeCase(dirReal);
+          if (!visitedDirs.has(dKey)) {
+            visitedDirs.add(dKey);
+            queue.push({ dir: fullPath, dirReal, relPrefix: relPath });
           }
         } catch {}
       }

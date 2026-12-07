@@ -154,17 +154,13 @@
     return { base, query, hash };
   }
 
-  const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|gif|webp|avif|bmp|ico|svg\+xml)(?:;|,)/i;
-
   function resolveMarkdownAssetUrl(rawSrc, ctx = {}) {
     if (!rawSrc || typeof rawSrc !== 'string') return { kind: 'invalid', url: '' };
     const trimmed = rawSrc.trim();
     if (!trimmed) return { kind: 'invalid', url: '' };
     if (/^(?:javascript|vbscript):/i.test(trimmed)) return { kind: 'blocked', url: '' };
     if (/^data:/i.test(trimmed)) {
-      return SAFE_DATA_IMAGE_RE.test(trimmed)
-        ? { kind: 'data', url: trimmed }
-        : { kind: 'blocked', url: '' };
+      return { kind: 'data', url: trimmed };
     }
     if (/^blob:/i.test(trimmed) || trimmed.startsWith('/api/file/')) {
       return { kind: 'local-api', url: trimmed };
@@ -256,7 +252,7 @@
   function sanitizeInlineStyle(rawStyle) {
     const val = String(rawStyle || '').trim();
     if (!val) return '';
-    if (/(?:javascript|vbscript)\s*:|expression\s*\(|@import/i.test(val)) {
+    if (/(?:javascript|vbscript)\s*:|expression\s*\(/i.test(val)) {
       return '';
     }
     return val;

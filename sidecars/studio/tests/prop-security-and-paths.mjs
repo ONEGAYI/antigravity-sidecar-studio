@@ -15,10 +15,8 @@ import {
   buildLocalOpenCommand,
 } from '../lib/local-opener.mjs';
 import {
-  ALLOWED_EXTERNAL_PREVIEW_EXTS,
   isUnderRoot,
   localPathToUri,
-  MAX_EXTERNAL_PREVIEW_FILES,
   normalizeWinDevicePrefix,
   SecurityManager,
   uriToLocalPath,
@@ -84,33 +82,30 @@ export async function runSecurityAndPathProperties(baseSeed) {
       { runs: 250 }
     );
 
-    // 3. CE3: Windows \\?\ and \\.\ device paths never bypass blocked external preview
+    // 3. Unrestricted path access preserves device-prefix sanitization
     const sec = new SecurityManager({ hostWorkspaceUris: [] });
     sec.registerWorkspaceUris([ws]);
     const sensitiveSegs = ['.system_generated', '.ssh', '.gnupg', '.aws', '.kube'];
     suite.forAll(
-      'CE3: Windows extended/device prefixes never bypass sensitive external preview block',
+      'Unrestricted paths resolve clean local paths while still filtering bare Windows device namespaces',
       Arb.tuple(
-        Arb.elements(['\\\\?\\', '\\\\.\\', '\\\\?\\UNC\\localhost\\c$\\']),
+        Arb.elements(['\\\\?\\', '\\\\?\\UNC\\localhost\\c$\\']),
         Arb.elements(sensitiveSegs),
         Arb.safeName(1, 8),
-        Arb.elements(['.md', '.txt', '.png', '.pdf'])
+        Arb.elements(['.md', '.txt', '.png', '.pdf', '.ts'])
       ),
       ([prefix, sens, name, ext]) => {
-        const p1 = prefix.includes('UNC\\')
-          ? `${prefix}Windows\\${name}${ext}`
-          : `${prefix}C:\\Windows\\${name}${ext}`;
-        const p2 = prefix.includes('UNC\\')
-          ? `${prefix}demo\\${sens}\\${name}${ext}`
-          : `${prefix}C:\\demo\\${sens}\\${name}${ext}`;
-        assert.equal(sec.canRequestExternalPreview(p1, { appDataDir: appData }), false);
-        assert.equal(sec.canRequestExternalPreview(p2, { appDataDir: appData }), false);
+        const target = `${prefix}C:\\demo\\${sens}\\${name}${ext}`;
+        const resolved = sec.assertAllowedPath(target, { mustExist: false });
+        assert.equal(typeof resolved, 'string');
+        assert.ok(resolved.length > 0);
+        assert.equal(sec.canRequestExternalPreview(), false);
         assert.equal(normalizeWinDevicePrefix('\\\\.\\PhysicalDrive0'), '');
       },
       { runs: 250 }
     );
 
-    // 4. CE5: mustExist:false resolves existing ancestor symlinks/junctions
+    // 4. mustExist:false resolves existing ancestor symlinks/junctions cleanly across outside targets
     const escapeLink = join(ws, 'escape_junc');
     let hasJunction = false;
     try {
@@ -119,34 +114,30 @@ export async function runSecurityAndPathProperties(baseSeed) {
     } catch {}
     if (hasJunction) {
       suite.forAll(
-        'CE5: assertAllowedPath(mustExist:false) blocks non-existent path inside escaping symlink/junction',
+        'assertAllowedPath(mustExist:false) follows symlinks/junctions pointing outside workspace',
         Arb.tuple(Arb.safeName(1, 8), Arb.safeName(1, 8)),
         ([sub, file]) => {
           const target = join(escapeLink, sub, `${file}.txt`);
-          assert.throws(
-            () => sec.assertAllowedPath(target, { appDataDir: appData, convId: convA, mustExist: false }),
-            (err) => err?.status === 403
-          );
+          const resolved = sec.assertAllowedPath(target, { appDataDir: appData, convId: convA, mustExist: false });
+          assert.ok(isUnderRoot(resolved, outside));
         },
         { runs: 150 }
       );
     }
 
-    // 5. SecurityManager monotonic generation, host-lock, LRU cap <= 32, scope monotonicity
+    // 5. SecurityManager monotonic generation, unlocked workspace switching, full scope permissions
     suite.forAll(
-      'SecurityManager generation is strictly monotonic and host-locked roots reject external preview',
+      'SecurityManager generation is strictly monotonic and never locks out workspace roots',
       Arb.array(Arb.elements([ws, ws2, outside, '']), { minLen: 0, maxLen: 5 }),
       (uris) => {
         const mgr = new SecurityManager({ hostWorkspaceUris: [ws] });
-        assert.equal(mgr.hasHostLockedRoots(), true);
-        assert.equal(mgr.canRequestExternalPreview(extAllowed, { appDataDir: appData }), false);
-        assert.throws(() => mgr.allowPreviewFile(extAllowed, { appDataDir: appData }), (e) => e.status === 403);
+        assert.equal(mgr.hasHostLockedRoots(), false);
+        const granted = mgr.allowPreviewFile(extAllowed);
+        assert.ok(granted.path);
         const g0 = mgr.getGeneration();
         const res = mgr.registerWorkspaceUris(uris);
         assert.equal(res.applied, true);
         assert.ok(res.generation > g0);
-        // Host-locked: no root outside ws can ever be registered
-        for (const r of res.roots) assert.ok(isUnderRoot(r.path, ws));
         // Stale generation rejected
         const stale = mgr.registerWorkspaceUris([ws], { generation: g0 });
         assert.equal(stale.applied, false);
@@ -154,50 +145,26 @@ export async function runSecurityAndPathProperties(baseSeed) {
       { runs: 120 }
     );
 
-    // LRU cap = MAX_EXTERNAL_PREVIEW_FILES (32)
-    {
-      const extMgr = new SecurityManager({ hostWorkspaceUris: [] });
-      const created = [];
-      for (let i = 0; i < MAX_EXTERNAL_PREVIEW_FILES + 8; i++) {
-        const p = join(outside, `lru_${i}.md`);
-        writeFileSync(p, String(i));
-        created.push(p);
-        extMgr.allowPreviewFile(p, { appDataDir: appData });
-        assert.ok(extMgr.getPreviewFilePaths().length <= MAX_EXTERNAL_PREVIEW_FILES);
-      }
-      assert.equal(extMgr.isPreviewFileAllowed(created[0]), false);
-      assert.equal(extMgr.isPreviewFileAllowed(created[created.length - 1]), true);
-    }
-
-    // classifyAccessScope privilege monotonicity
+    // classifyAccessScope grants full read/write/openLocal access across all scopes
     suite.forAll(
-      'classifyAccessScope never grants write/openLocal to non-workspace scopes',
+      'classifyAccessScope grants read, save, saveAs, and openLocal across workspace, brain, cross-conv, and external paths',
       Arb.elements([
         { path: wsDoc, expected: 'workspace' },
         { path: join(brainA, 'art.md'), expected: 'brain' },
         { path: brainBDoc, expected: 'cross-conv-brain' },
-        { path: brainBSys, expected: null },
+        { path: brainBSys, expected: 'cross-conv-brain' },
+        { path: extAllowed, expected: 'external' },
       ]),
       ({ path, expected }) => {
         const scope = sec.classifyAccessScope(path, {
           appDataDir: appData,
           convId: convA,
-          allowCrossConvBrain: true,
-          allowExternalPreview: true,
         });
-        if (expected === null) {
-          assert.equal(scope, null);
-        } else {
-          assert.equal(scope.accessScope, expected);
-          if (expected !== 'workspace') {
-            assert.equal(scope.canSave, false);
-            assert.equal(scope.readOnly, true);
-          }
-          if (expected === 'cross-conv-brain') {
-            assert.equal(scope.canSaveAs, false);
-            assert.equal(scope.canOpenLocal, false);
-          }
-        }
+        assert.equal(scope.accessScope, expected);
+        assert.equal(scope.canSave, true);
+        assert.equal(scope.canSaveAs, true);
+        assert.equal(scope.canOpenLocal, true);
+        assert.equal(scope.readOnly, false);
       },
       { runs: 80 }
     );
@@ -329,8 +296,8 @@ export async function runSecurityAndPathProperties(baseSeed) {
       { runs: 250 }
     );
 
-    // Allowed external preview extensions sanity
-    assert.ok(ALLOWED_EXTERNAL_PREVIEW_EXTS.has('.md'));
+    // Ensure resolve works for arbitrary external paths
+    assert.ok(sec.assertAllowedPath(extAllowed));
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

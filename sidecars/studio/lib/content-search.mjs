@@ -10,32 +10,30 @@ const CANDIDATE_LIMIT = 100;
 const SNIPPET_LENGTH = 240;
 const WORKSPACE_ACCESS = {
   mustExist: false,
-  allowBrain: false,
-  allowCrossConvBrain: false,
-  allowBrainSystemGenerated: false,
-  allowExternalPreview: false,
+  allowBrain: true,
+  allowCrossConvBrain: true,
+  allowBrainSystemGenerated: true,
+  allowExternalPreview: true,
 };
 const BRAIN_ACCESS = {
   mustExist: false,
   allowBrain: true,
-  allowCrossConvBrain: false,
-  allowBrainSystemGenerated: false,
-  allowExternalPreview: false,
+  allowCrossConvBrain: true,
+  allowBrainSystemGenerated: true,
+  allowExternalPreview: true,
 };
-const READ_FLAGS = process.platform === 'win32'
-  ? constants.O_RDONLY
-  : constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+const READ_FLAGS = constants.O_RDONLY;
 
 async function* walkWorkspace(root, showIgnored, signal, excludeNames = null) {
-  const pending = [root];
+  const pending = [{ dir: root, relPrefix: '' }];
   const visited = new Set();
   while (pending.length && !signal?.aborted) {
-    const dir = pending.pop();
+    const { dir, relPrefix } = pending.pop();
     let entries;
     try {
       const canonical = await realpath(dir);
-      if (!isUnderRoot(canonical, root) || visited.has(normalizeCase(canonical))) continue;
-      const relSegs = path.relative(root, canonical).split(path.sep);
+      if (visited.has(normalizeCase(canonical))) continue;
+      const relSegs = relPrefix ? relPrefix.split('/') : [];
       if (excludeNames && relSegs.some((seg) => excludeNames.has(seg))) continue;
       if (!showIgnored && relSegs.some(isIgnoredName)) continue;
       visited.add(normalizeCase(canonical));
@@ -44,20 +42,18 @@ async function* walkWorkspace(root, showIgnored, signal, excludeNames = null) {
         if (signal?.aborted) return;
         if (excludeNames?.has(entry.name)) continue;
         if (!showIgnored && isIgnoredName(entry.name)) continue;
-        const file = path.join(canonical, entry.name);
+        const file = path.join(dir, entry.name);
+        const childRel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
         if (entry.isDirectory()) {
-          pending.push(file);
+          pending.push({ dir: file, relPrefix: childRel });
         } else if (entry.isFile()) {
-          yield file;
+          yield { path: file, relPath: childRel };
         } else if (entry.isSymbolicLink()) {
           const target = await realpath(file).catch(() => '');
-          if (!target || !isUnderRoot(target, root)) continue;
-          const targetSegs = path.relative(root, target).split(path.sep);
-          if (excludeNames && targetSegs.some((seg) => excludeNames.has(seg))) continue;
-          if (!showIgnored && targetSegs.some(isIgnoredName)) continue;
+          if (!target) continue;
           const info = await stat(target).catch(() => null);
-          if (info?.isDirectory()) pending.push(file);
-          else if (info?.isFile()) yield file;
+          if (info?.isDirectory()) pending.push({ dir: file, relPrefix: childRel });
+          else if (info?.isFile()) yield { path: file, relPath: childRel };
         }
       }
     } catch (err) {
@@ -155,16 +151,17 @@ export async function searchWorkspaceContent({
   let scannedFiles = 0;
   let skippedFiles = 0;
   let truncated = !treeWalk && candidatePaths.length > CANDIDATE_LIMIT;
-  for await (const candidate of candidates) {
+  for await (const entry of candidates) {
     if (++visitedFiles % 20 === 0) await setImmediate();
     if (signal?.aborted) break;
+    const candidate = typeof entry === 'string' ? entry : entry.path;
+    const treeRelPath = typeof entry === 'object' && entry ? entry.relPath : '';
     let file;
     try {
       file = security.assertAllowedPath(candidate, access);
     } catch {
       continue;
     }
-    if (treeWalk && !isUnderRoot(file, root)) continue;
     const name = path.basename(file);
     const ext = path.extname(name).toLowerCase();
     const category = classifyFile(name);
@@ -185,7 +182,8 @@ export async function searchWorkspaceContent({
     }
     scannedFiles++;
     const relativeRoot = root || roots.find((candidateRoot) => isUnderRoot(file, candidateRoot));
-    const relPath = relativeRoot ? path.relative(relativeRoot, file).split(path.sep).join('/') : name;
+    const relPath = treeRelPath
+      || (relativeRoot ? path.relative(relativeRoot, file).split(path.sep).join('/') : name);
     if (findLines(text, needle, { path: file, relPath, name, ext, category }, matches, limit)) {
       truncated = true;
       break;

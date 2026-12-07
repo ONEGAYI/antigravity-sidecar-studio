@@ -370,17 +370,10 @@
         : token && marked.parser ? marked.parser([token], renderer ? { ...marked.defaults, renderer } : undefined)
         : marked.parse(sourceText.replace(/^\uFEFF/, ''));
       const html = global.DOMPurify.sanitize(rawHtml, {
-        FORBID_TAGS: [
-          'script',
-          'iframe',
-          'object',
-          'embed',
-          'style',
-          'link',
-          'base',
-          'meta',
-          'form',
-        ],
+        FORCE_BODY: true,
+        FORBID_TAGS: ['script'],
+        ADD_TAGS: ['iframe', 'style', 'form'],
+        ADD_ATTR: ['target', 'rel', 'allow', 'allowfullscreen', 'frameborder', 'scrolling'],
         FORBID_ATTR: ['onerror', 'onload', 'onclick', 'ping'],
       });
 
@@ -388,9 +381,7 @@
       tpl.innerHTML = html;
       const frag = tpl.content;
 
-      for (const bad of frag.querySelectorAll(
-        'iframe, object, embed, script, style, link, meta, base, form'
-      )) {
+      for (const bad of frag.querySelectorAll('script')) {
         bad.remove();
       }
 
@@ -446,11 +437,11 @@
 
       for (const a of frag.querySelectorAll('a')) {
         const href = (a.getAttribute('href') || '').trim();
-        if (!href || /^(?:javascript|vbscript|data):/i.test(href)) {
+        if (!href || /^(?:javascript|vbscript):/i.test(href)) {
           a.removeAttribute('href');
           continue;
         }
-        if (/^(?:https?:|mailto:|tel:|#)/i.test(href)) {
+        if (/^(?:https?:|mailto:|tel:|data:|#)/i.test(href)) {
           if (!href.startsWith('#')) {
             a.setAttribute('target', '_blank');
             a.setAttribute('rel', 'noopener noreferrer');

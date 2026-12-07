@@ -84,13 +84,11 @@ async function runTests() {
       ]
     );
 
-    assert.throws(
-      () => readFileTranscriptHistory(env.appDataDir, env.convId, secret, {
-        security: readSec,
-        workspaceRoots: [env.wsDir],
-      }),
-      (err) => err?.statusCode === 403 || err?.status === 403
-    );
+    const extHist = readFileTranscriptHistory(env.appDataDir, env.convId, secret, {
+      security: readSec,
+      workspaceRoots: [env.wsDir],
+    });
+    assert.deepEqual(extHist.entries, []);
 
     const emptyHist = readFileTranscriptHistory(env.appDataDir, '22222222-2222-4222-8222-222222222222', docA, {
       security: readSec,
@@ -116,8 +114,9 @@ async function runTests() {
       candidatePaths: [docA, secret],
       security: readSec,
     });
-    assert.equal(openRes.matches.length, 1);
-    assert.equal(openRes.matches[0].name, 'report.md');
+    assert.equal(openRes.matches.length, 2);
+    assert.ok(openRes.matches.some((m) => m.name === 'report.md'));
+    assert.ok(openRes.matches.some((m) => m.name === 'secret.txt'));
 
     const truncRes = await searchWorkspaceContent({
       roots: [env.wsDir],

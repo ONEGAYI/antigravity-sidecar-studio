@@ -146,7 +146,13 @@
           katexLib.render(tex, el, {
             displayMode: el.dataset.wsMath === 'block',
             throwOnError: false,
-            trust: false,
+            trust: (context) => {
+              const proto = String(context?.protocol || '').trim().toLowerCase();
+              if (proto === 'javascript' || proto === 'vbscript') return false;
+              const url = String(context?.url || '').trim();
+              if (/^(?:javascript|vbscript):/i.test(url)) return false;
+              return true;
+            },
             strict: 'ignore',
             maxSize: 10,
             maxExpand: 1000,

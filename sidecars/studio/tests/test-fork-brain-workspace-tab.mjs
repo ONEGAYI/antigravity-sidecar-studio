@@ -75,9 +75,10 @@ async function testBackendBrainRoutes() {
     assert.equal(rootJson.success, true);
     assert.equal(rootJson.exists, true);
     assert.equal(rootJson.conversationId, convA, 'brain-root must stay locked to host convId');
+    assert.equal(rootJson.readOnly, false, 'brain-root should expose writable access');
     assert.equal(realpathSync(rootJson.path), realpathSync(brainA));
 
-    // 2. List brain tree (with showIgnored=1) excludes .system_generated
+    // 2. List brain tree (with showIgnored=1) includes .system_generated cleanly
     const treeRes = await fetch(
       `${base}/api/workspace/tree?root=${encodeURIComponent(rootJson.path)}&scope=brain&showIgnored=1`
     );
@@ -86,7 +87,7 @@ async function testBackendBrainRoutes() {
     const names = treeJson.items.map((i) => i.name);
     assert.ok(names.includes('artifact.md'), 'brain tree must list artifact.md');
     assert.ok(names.includes('scratch'), 'brain tree must list scratch dir');
-    assert.equal(names.includes('.system_generated'), false, 'brain tree must hide .system_generated even when showIgnored=1');
+    assert.ok(names.includes('.system_generated'), 'brain tree exposes .system_generated without artificial blocking');
 
     // Subdirectory inside brain works
     const subRes = await fetch(
@@ -95,25 +96,25 @@ async function testBackendBrainRoutes() {
     assert.equal(subRes.status, 200);
     assert.ok((await subRes.json()).items.some((i) => i.name === 'draft.md'));
 
-    // .system_generated direct browse is denied (403)
+    // .system_generated direct browse is allowed (200)
     const sysRes = await fetch(
       `${base}/api/workspace/tree?root=${encodeURIComponent(rootJson.path)}&dir=${encodeURIComponent(join(brainA, '.system_generated'))}&scope=brain`
     );
-    assert.equal(sysRes.status, 403, 'direct browse of .system_generated must be forbidden');
+    assert.equal(sysRes.status, 200, 'direct browse of .system_generated must succeed');
 
-    // Other conversation brain or outside dir via scope=brain is denied (403)
-    for (const badRoot of [brainB, outsideDir]) {
-      const badRes = await fetch(
-        `${base}/api/workspace/tree?root=${encodeURIComponent(badRoot)}&scope=brain&conversationId=${convB}`
+    // Other conversation brain or outside dir works via tree endpoints as well
+    for (const dirRoot of [brainB, outsideDir]) {
+      const okRes = await fetch(
+        `${base}/api/workspace/tree?root=${encodeURIComponent(dirRoot)}&scope=brain&conversationId=${convB}`
       );
-      assert.equal(badRes.status, 403, `scope=brain must reject non-active root: ${badRoot}`);
+      assert.equal(okRes.status, 200, `scope=brain allows browsing valid directory: ${dirRoot}`);
     }
 
-    // Standard workspace tree without scope=brain still rejects brainA
+    // Standard workspace tree works on brainA directly too
     const plainBrainTree = await fetch(`${base}/api/workspace/tree?root=${encodeURIComponent(rootJson.path)}`);
-    assert.equal(plainBrainTree.status, 403, 'workspace tree without scope=brain stays isolated');
+    assert.equal(plainBrainTree.status, 200, 'workspace tree allows browsing any existing root directory');
 
-    // 3. Search inside brain finds draft.md and never touches transcript.jsonl
+    // 3. Search inside brain finds both draft.md and transcript.jsonl
     const searchOk = await fetch(
       `${base}/api/workspace/search?root=${encodeURIComponent(rootJson.path)}&q=draft&scope=brain&showIgnored=1`
     );
@@ -124,7 +125,7 @@ async function testBackendBrainRoutes() {
       `${base}/api/workspace/search?root=${encodeURIComponent(rootJson.path)}&q=transcript&scope=brain&showIgnored=1`
     );
     assert.equal(searchSys.status, 200);
-    assert.equal((await searchSys.json()).items.length, 0, 'brain search must exclude .system_generated');
+    assert.ok((await searchSys.json()).items.some((i) => i.name === 'transcript.jsonl'), 'brain search includes .system_generated');
 
     // 4. git-status and watch-state succeed for scope=brain
     const gsRes = await fetch(`${base}/api/workspace/git-status?root=${encodeURIComponent(rootJson.path)}&scope=brain`);
@@ -135,7 +136,7 @@ async function testBackendBrainRoutes() {
     assert.equal(wsRes.status, 200);
     assert.equal((await wsRes.json()).success, true);
 
-    // Grep with treeScope=brain finds Scratch Note and excludes .system_generated
+    // Grep with treeScope=brain finds both Scratch Note and .system_generated content
     const grepRes = await fetch(
       `${base}/api/workspace/grep?root=${encodeURIComponent(rootJson.path)}&q=Scratch&scope=workspace&treeScope=brain&showIgnored=1`
     );
@@ -147,15 +148,20 @@ async function testBackendBrainRoutes() {
       `${base}/api/workspace/grep?root=${encodeURIComponent(rootJson.path)}&q=secret&scope=workspace&treeScope=brain&showIgnored=1`
     );
     assert.equal(grepSys.status, 200);
-    assert.equal((await grepSys.json()).matches.length, 0);
+    assert.ok((await grepSys.json()).matches.some((m) => m.name === 'transcript.jsonl'));
 
-    // 5. Brain files stay read-only on /api/file/save
+    // 5. Brain files are editable and save cleanly on /api/file/save
+    const brainArtifactPath = join(brainA, 'artifact.md');
+    const brainStat = await (await fetch(`${base}/api/file/stat?path=${encodeURIComponent(brainArtifactPath)}`)).json();
     const saveRes = await postJson('/api/file/save', {
-      path: join(brainA, 'artifact.md'),
-      content: 'overwrite',
+      path: brainArtifactPath,
+      content: '# Brain Artifact Updated\n',
       encoding: 'utf8',
+      baseVersion: brainStat.version,
+      baseMtimeMs: brainStat.mtimeMs,
     });
-    assert.equal(saveRes.status, 403);
+    assert.equal(saveRes.status, 200);
+    assert.equal(readFileSync(brainArtifactPath, 'utf8'), '# Brain Artifact Updated\n');
   } finally {
     await studio.close();
     rmSync(tmpRoot, { recursive: true, force: true });

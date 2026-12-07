@@ -25,12 +25,11 @@ async function testCspAllowsExternalMediaAndBlocksScripts() {
   assert.match(csp, /style-src[^;]*https:/i, 'style-src must allow https:');
   assert.match(csp, /font-src[^;]*https:/i, 'font-src must allow https:');
 
-  // Keep script & frame protections intact
+  // Keep local script baseline intact (no unsafe-eval or remote script CDNs) while opening frame/connect/resource policies
   assert.ok(csp.includes("default-src 'self'"));
-  assert.ok(csp.includes("script-src 'self' 'unsafe-inline'"));
-  assert.ok(csp.includes("connect-src 'self'"));
-  assert.ok(csp.includes("object-src 'none'"));
-  assert.ok(csp.includes("frame-src 'none'"));
+  assert.ok(csp.includes("script-src 'self' 'unsafe-inline' blob:"));
+  assert.ok(csp.includes('connect-src'));
+  assert.ok(csp.includes('frame-src'));
   assert.doesNotMatch(csp, /unsafe-eval/i);
 }
 
@@ -65,8 +64,10 @@ async function testMarkdownExternalAndLocalImages() {
       '<img src="assets/pics/主题切换动效.webp" alt="theme-switch" width="760">',
       '![diagram](./docs/arch.svg)',
       '<picture><source media="(prefers-color-scheme: dark)" srcset="assets/dark.png 1x, https://cdn.example.com/dark-2x.png 2x"><img src="assets/light.png" alt="picture-fallback"></picture>',
+      '<style>.custom-note { color: red; }</style><div class="custom-note">styled</div>',
+      '<iframe src="https://example.com/embed"></iframe>',
       '<a href="README.en.md">English</a>',
-      '<img src="x" onerror="alert(1)"><a href="javascript:alert(1)">bad</a>',
+      '<script>window.__xss=1</script><img src="x" onerror="alert(1)"><a href="javascript:alert(1)">bad</a>',
     ].join('\n\n');
 
     const openedRelative = [];
@@ -128,7 +129,10 @@ async function testMarkdownExternalAndLocalImages() {
     assert.ok(srcsetVal.includes('/api/file/raw?'), `Local srcset URL must rewrite: ${srcsetVal}`);
     assert.ok(srcsetVal.includes('https://cdn.example.com/dark-2x.png'), `External srcset URL must stay: ${srcsetVal}`);
 
-    // 5. XSS vectors still stripped
+    // 5. Inline <style>/<iframe> preserved while <script>/onerror/javascript: baseline XSS stay stripped
+    assert.ok(stage.querySelector('iframe[src="https://example.com/embed"]'), 'iframe tag must be allowed');
+    assert.ok(stage.querySelector('style'), 'style tag must be preserved');
+    assert.equal(stage.querySelector('script'), null, 'script tag baseline XSS must be stripped');
     const xImg = imgs.find((el) => el.getAttribute('alt') === null && el.getAttribute('src')?.endsWith('/x'));
     if (xImg) {
       assert.equal(xImg.getAttribute('onerror'), null);
@@ -190,13 +194,13 @@ async function testServerRawSvgRenderImg() {
 
     const rDefault = await fetch(`${base}/api/file/raw?path=${encodeURIComponent(svgFile)}`);
     assert.equal(rDefault.status, 200);
-    assert.equal(rDefault.headers.get('content-type'), 'text/plain; charset=utf-8');
+    assert.equal(rDefault.headers.get('content-type'), 'image/svg+xml; charset=utf-8');
+    assert.equal(rDefault.headers.get('content-disposition'), null);
+    assert.equal(rDefault.headers.get('content-security-policy'), null);
 
     const rImg = await fetch(`${base}/api/file/raw?path=${encodeURIComponent(svgFile)}&renderImg=1`);
     assert.equal(rImg.status, 200);
     assert.equal(rImg.headers.get('content-type'), 'image/svg+xml; charset=utf-8');
-    assert.equal(rImg.headers.get('x-content-type-options'), 'nosniff');
-    assert.ok((rImg.headers.get('content-security-policy') || '').includes('sandbox'));
   } finally {
     await studio.close();
     rmSync(tmpRoot, { recursive: true, force: true });

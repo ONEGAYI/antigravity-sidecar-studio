@@ -44,42 +44,44 @@
     return out;
   }
 
-  function sanitizeDocxDom(root) {
+  function sanitizeDocxDom(root, assetCtx = {}) {
     if (!root) return;
-    for (const bad of root.querySelectorAll(
-      'iframe, script, object, embed, form, base, meta, style, link'
-    )) {
+    for (const bad of root.querySelectorAll('script')) {
       bad.remove();
     }
     for (const el of root.querySelectorAll('*')) {
       if (el.attributes) {
         for (const attr of Array.from(el.attributes)) {
           const name = attr.name.toLowerCase();
-          if (
-            name.startsWith('on') ||
-            name === 'ping'
-          ) {
+          if (name.startsWith('on') || name === 'ping') {
             el.removeAttribute(attr.name);
-          } else if (name === 'style' && /(?:javascript|vbscript)\s*:|expression\s*\(|@import/i.test(attr.value || '')) {
+          } else if (name === 'style' && /(?:javascript|vbscript)\s*:|expression\s*\(/i.test(attr.value || '')) {
             el.removeAttribute(attr.name);
           }
         }
       }
     }
+    const resolveAsset = global.WSShared?.resolveMarkdownAssetUrl;
     for (const img of root.querySelectorAll('img')) {
       const src = (img.getAttribute('src') || '').trim();
-      if (!/^(?:blob:|data:image\/|https?:\/\/)/i.test(src)) {
-        const placeholder = document.createElement('span');
-        placeholder.style.cssText = 'color:var(--ws-muted);font-size:11px;border:1px dashed var(--ws-border);padding:1px 5px;border-radius:4px;';
-        placeholder.textContent = t('viewer.externalImage', { source: img.getAttribute('alt') || src });
-        img.replaceWith(placeholder);
+      if (!src || /^(?:javascript|vbscript):/i.test(src)) {
+        img.removeAttribute('src');
+        continue;
+      }
+      if (!/^(?:blob:|data:|https?:\/\/|\/api\/file\/)/i.test(src) && resolveAsset) {
+        const resolved = resolveAsset(src, assetCtx);
+        if (resolved.kind === 'blocked' || resolved.kind === 'invalid') {
+          img.removeAttribute('src');
+        } else {
+          img.setAttribute('src', resolved.url);
+        }
       }
     }
     for (const a of root.querySelectorAll('a')) {
       const href = (a.getAttribute('href') || '').trim();
-      if (!/^(https?:|mailto:|#)/i.test(href)) {
+      if (!href || /^(?:javascript|vbscript):/i.test(href)) {
         a.removeAttribute('href');
-      } else {
+      } else if (!href.startsWith('#')) {
         a.setAttribute('target', '_blank');
         a.setAttribute('rel', 'noopener noreferrer');
       }
@@ -738,7 +740,7 @@
       });
 
       if (destroyed) return;
-      sanitizeDocxDom(zoomBox);
+      sanitizeDocxDom(zoomBox, { filePath: file?.path, workspaceRoot: ctx.workspaceRoot, conversationId, mtimeMs: file?.mtimeMs });
       if (editMode && canEdit) {
         bindInPlaceEditing(zoomBox);
       } else if (canEdit) {
@@ -765,23 +767,16 @@
       const res = await global.mammoth.convertToHtml({ arrayBuffer: currentBuffer.slice(0) });
       if (destroyed || ctx.isStale?.()) return;
       const safeHtml = global.DOMPurify.sanitize(res.value || `<p>${escapeHtml(t('docx.empty'))}</p>`, {
-        FORBID_TAGS: [
-          'script',
-          'iframe',
-          'object',
-          'embed',
-          'style',
-          'link',
-          'base',
-          'meta',
-          'form',
-        ],
+        FORCE_BODY: true,
+        FORBID_TAGS: ['script'],
+        ADD_TAGS: ['iframe', 'style', 'form'],
+        ADD_ATTR: ['target', 'rel', 'allow', 'allowfullscreen', 'frameborder', 'scrolling'],
         FORBID_ATTR: ['onerror', 'onload', 'onclick', 'ping'],
       });
 
       const tpl = document.createElement('template');
       tpl.innerHTML = safeHtml;
-      sanitizeDocxDom(tpl.content);
+      sanitizeDocxDom(tpl.content, { filePath: file?.path, workspaceRoot: ctx.workspaceRoot, conversationId, mtimeMs: file?.mtimeMs });
 
       const wrap = document.createElement('div');
       wrap.className = 'ws-reader-wrap';
