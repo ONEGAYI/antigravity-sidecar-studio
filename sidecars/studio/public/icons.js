@@ -108,6 +108,11 @@
       <circle cx="12" cy="12" r="1.15" fill="var(--ws-bg, #0f1117)"/>
     </symbol>
 
+    <symbol id="wsi-nav-brain" viewBox="0 0 24 24">
+      <path d="M3.2 7.2C3.2 5.8 4.3 4.7 5.7 4.7h3.7c.64 0 1.25.28 1.67.76l.95 1.09h6.28c1.4 0 2.5 1.1 2.5 2.5v7.7c0 1.4-1.1 2.5-2.5 2.5H5.7c-1.4 0-2.5-1.1-2.5-2.5V7.2z" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round"/>
+      <path d="M12 10.6l.68 1.62 1.62.68-1.62.68L12 15.2l-.68-1.62-1.62-.68 1.62-.68L12 10.6z" fill="currentColor"/>
+    </symbol>
+
     <symbol id="wsi-hero-workspace" viewBox="0 0 24 24">
       <rect x="1.5" y="1.5" width="21" height="21" rx="5.5" fill="url(#wsg-hero)"/>
       <rect x="1.5" y="1.5" width="21" height="21" rx="5.5" fill="none" stroke="rgba(255,255,255,0.36)" stroke-width="0.75"/>

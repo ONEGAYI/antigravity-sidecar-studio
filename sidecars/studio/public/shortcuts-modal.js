@@ -173,6 +173,7 @@
       { id: 'cmd-tree', label: t('tree.toggle', null, 'Toggle file tree'), hint: `${MOD}\\`, icon: 'ui-list', run: () => b.toggleTree?.() },
       { id: 'cmd-chrome', label: t('shortcuts.toggleChrome', null, 'Toggle compact chrome'), hint: 'Alt+Z', icon: 'ui-expand-chrome', run: () => b.toggleChrome?.() },
       { id: 'cmd-traj', label: t('nav.trajectory', null, 'Trajectory'), hint: '', icon: 'nav-trajectory', run: () => b.switchMode?.(st.mode === 'trajectory' ? 'workbench' : 'trajectory') },
+      { id: 'cmd-brain', label: t('nav.brainTitle', null, t('nav.brain', null, 'Brain')), hint: '', icon: 'nav-brain', run: () => b.switchTreeSource?.(st.treeSource === 'brain' ? 'workspace' : 'brain', { expandTree: true }) },
       { id: 'cmd-shortcuts', label: t('shortcuts.title'), hint: '?', icon: 'ui-keyboard', run: () => open() },
       { id: 'cmd-update', label: t('update.open', null, 'Check for updates'), hint: '', icon: 'ui-update', run: () => b.openUpdateModal?.() },
     ];

@@ -51,10 +51,13 @@ import {
   CONV_ID_RE,
   isEntryModule,
   isUnderRoot,
+  localPathToUri,
   makeHttpError,
   MAX_EXTERNAL_PREVIEW_FILES,
+  normalizeCase,
   resolveAppDataDir,
   SecurityManager,
+  uriToLocalPath,
 } from './lib/security.mjs';
 import {
   createDynamicVendorDirHandler,
@@ -477,13 +480,68 @@ export function createStudioServer({
     'GET'
   );
 
+  const BRAIN_EXCLUDED_DIRS = new Set(['.system_generated']);
+  let activeBrainWatchPath = '';
+  const syncAllWatchRoots = () => {
+    const paths = security.getRootPaths();
+    if (activeBrainWatchPath && existsSync(activeBrainWatchPath)) {
+      paths.push(activeBrainWatchPath);
+    }
+    watcher.syncRoots(paths);
+  };
+  const resolveActiveBrainRoot = (requestedConvId = '') => {
+    const convId = effectiveConvId(requestedConvId);
+    const brainDir = convId ? security.getBrainConvDir(appDataDir, convId) : null;
+    return {
+      convId,
+      path: brainDir || '',
+      uri: brainDir ? localPathToUri(brainDir) : '',
+      name: convId || '',
+      exists: Boolean(brainDir),
+    };
+  };
+  const resolveTreeScope = (data) => {
+    const scope = data?.scope === 'brain' ? 'brain' : 'workspace';
+    if (scope !== 'brain') {
+      return {
+        scope: 'workspace',
+        rootPath: security.assertAllowedRoot(data?.root || ''),
+        convId: effectiveConvId(data?.conversationId),
+        excludeNames: null,
+      };
+    }
+    const brain = resolveActiveBrainRoot(data?.conversationId);
+    if (!brain.exists || !brain.path) {
+      throw makeHttpError(404, 'Conversation brain directory not found', { code: 'BRAIN_NOT_FOUND' });
+    }
+    if (typeof data?.root === 'string' && data.root.trim()) {
+      const requestedLocal = uriToLocalPath(data.root);
+      if (!requestedLocal) throw makeHttpError(403, 'Invalid brain root');
+      let requestedReal;
+      try {
+        requestedReal = realpathSync(requestedLocal);
+      } catch {
+        throw makeHttpError(403, 'Brain root does not exist');
+      }
+      if (normalizeCase(requestedReal) !== normalizeCase(brain.path)) {
+        throw makeHttpError(403, 'Brain root does not match active conversation');
+      }
+    }
+    return {
+      scope: 'brain',
+      rootPath: brain.path,
+      convId: brain.convId,
+      excludeNames: BRAIN_EXCLUDED_DIRS,
+    };
+  };
+
   // POST /api/workspace/register
   app.api('/api/workspace/register', (data) => {
     try {
       const uris = Array.isArray(data?.workspaceUris) ? data.workspaceUris : [];
       const reg = security.registerWorkspaceUris(uris, { generation: data?.generation });
       if (reg.applied) {
-        watcher.syncRoots(reg.roots.map((r) => r.path));
+        syncAllWatchRoots();
       }
       return jsonResponse(ResponseClass, {
         success: true,
@@ -496,28 +554,56 @@ export function createStudioServer({
     }
   });
 
-  // GET /api/workspace/tree?root=...&dir=...&showIgnored=0|1
+  // GET /api/workspace/brain-root?conversationId=...
+  app.api(
+    '/api/workspace/brain-root',
+    (data) => {
+      try {
+        const brain = resolveActiveBrainRoot(data?.conversationId);
+        if (brain.exists && brain.path && normalizeCase(activeBrainWatchPath) !== normalizeCase(brain.path)) {
+          activeBrainWatchPath = brain.path;
+          syncAllWatchRoots();
+        }
+        return jsonResponse(ResponseClass, {
+          success: true,
+          conversationId: brain.convId,
+          exists: brain.exists,
+          path: brain.path,
+          uri: brain.uri,
+          name: brain.name,
+          readOnly: true,
+        });
+      } catch (err) {
+        return handleApiError(ResponseClass, err);
+      }
+    },
+    'GET'
+  );
+
+  // GET /api/workspace/tree?root=...&dir=...&showIgnored=0|1&scope=workspace|brain
   app.api(
     '/api/workspace/tree',
     (data) => {
       try {
         assertWorkspaceGen(data);
-        const rootPath = security.assertAllowedRoot(data?.root || '');
+        const { scope, rootPath, convId, excludeNames } = resolveTreeScope(data);
         const dirInput = typeof data?.dir === 'string' && data.dir.trim() ? data.dir.trim() : rootPath;
         const dirPath = security.assertAllowedPath(dirInput, {
           appDataDir,
-          convId: effectiveConvId(),
+          convId,
           mustExist: true,
           expectDir: true,
-          allowBrain: false,
+          allowBrain: scope === 'brain',
+          allowBrainSystemGenerated: false,
         });
         if (!isUnderRoot(dirPath, rootPath)) {
           throw makeHttpError(403, 'Directory is outside the selected workspace root');
         }
         const showIgnored = data?.showIgnored === '1' || data?.showIgnored === 'true';
-        const items = listDirectory(rootPath, dirPath, { showIgnored });
+        const items = listDirectory(rootPath, dirPath, { showIgnored, excludeNames });
         return jsonResponse(ResponseClass, {
           success: true,
+          scope,
           root: rootPath,
           dir: dirPath,
           generation: security.getGeneration(),
@@ -530,20 +616,21 @@ export function createStudioServer({
     'GET'
   );
 
-  // GET /api/workspace/search?root=...&q=...&showIgnored=0|1&limit=100
+  // GET /api/workspace/search?root=...&q=...&showIgnored=0|1&limit=100&scope=workspace|brain
   app.api(
     '/api/workspace/search',
     (data) => {
       try {
         assertWorkspaceGen(data);
-        const rootPath = security.assertAllowedRoot(data?.root || '');
+        const { scope, rootPath, excludeNames } = resolveTreeScope(data);
         const query = typeof data?.q === 'string' ? data.q : '';
         const showIgnored = data?.showIgnored === '1' || data?.showIgnored === 'true';
         const limitRaw = Number(data?.limit);
         const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(limitRaw, 1), 300) : 100;
-        const res = searchWorkspace(rootPath, query, { showIgnored, limit });
+        const res = searchWorkspace(rootPath, query, { showIgnored, limit, excludeNames });
         return jsonResponse(ResponseClass, {
           success: true,
+          scope,
           root: rootPath,
           query,
           generation: security.getGeneration(),
@@ -568,6 +655,26 @@ export function createStudioServer({
       }
       const rawLimit = Number(data?.limit);
       const limit = Number.isFinite(rawLimit) ? Math.min(300, Math.max(1, Math.floor(rawLimit))) : 80;
+      const isBrainGrep = data?.scope === 'workspace' && data?.treeScope === 'brain';
+      if (isBrainGrep) {
+        const brain = resolveTreeScope({ ...data, scope: 'brain' });
+        const brainAccess = { ...previewAccessOptions(brain.convId), convId: brain.convId, allowBrainSystemGenerated: false };
+        const res = await searchWorkspaceContent({
+          roots: [brain.rootPath],
+          rootPath: brain.rootPath,
+          query: data?.q,
+          scope: 'brain',
+          candidatePaths: files,
+          showIgnored: data?.showIgnored === '1' || data?.showIgnored === 'true',
+          limit,
+          excludeNames: BRAIN_EXCLUDED_DIRS,
+          security: {
+            assertAllowedRoot: () => brain.rootPath,
+            assertAllowedPath: (file, opts) => security.assertAllowedPath(file, { ...brainAccess, ...opts, allowBrain: true, allowBrainSystemGenerated: false }),
+          },
+        });
+        return jsonResponse(ResponseClass, { success: true, ...res });
+      }
       const res = await searchWorkspaceContent({
         roots: security.getRootPaths(), rootPath: data?.root, query: data?.q, scope: data?.scope,
         candidatePaths: files, showIgnored: data?.showIgnored === '1' || data?.showIgnored === 'true',
@@ -579,12 +686,16 @@ export function createStudioServer({
     }
   }, 'GET');
 
-  // GET /api/workspace/watch-state?root=...
+  // GET /api/workspace/watch-state?root=...&scope=workspace|brain
   app.api(
     '/api/workspace/watch-state',
     (data) => {
       try {
-        const rootPath = security.assertAllowedRoot(data?.root || '');
+        const { scope, rootPath } = resolveTreeScope(data);
+        if (scope === 'brain' && normalizeCase(activeBrainWatchPath) !== normalizeCase(rootPath)) {
+          activeBrainWatchPath = rootPath;
+          syncAllWatchRoots();
+        }
         return jsonResponse(ResponseClass, {
           success: true,
           root: rootPath,
@@ -597,13 +708,26 @@ export function createStudioServer({
     'GET'
   );
 
-  // GET /api/workspace/git-status?root=...
+  // GET /api/workspace/git-status?root=...&scope=workspace|brain
   app.api(
     '/api/workspace/git-status',
     async (data) => {
       try {
         assertWorkspaceGen(data);
-        const rootPath = security.assertAllowedRoot(data?.root || '');
+        const { scope, rootPath } = resolveTreeScope(data);
+        if (scope === 'brain') {
+          return jsonResponse(ResponseClass, {
+            success: true,
+            root: rootPath,
+            generation: security.getGeneration(),
+            isGitRepo: false,
+            branch: '',
+            dirtyCount: 0,
+            fileStatuses: {},
+            dirStatuses: {},
+            truncated: false,
+          });
+        }
         const status = await getWorkspaceGitStatus(rootPath);
         return jsonResponse(ResponseClass, {
           success: true,

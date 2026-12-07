@@ -370,9 +370,13 @@
     renderPaletteRows(items.slice(0, 40), t('palette.noResults'));
 
     const root = b?.getActiveRoot?.();
+    const isBrainTree = b?.getTreeSource?.() === 'brain';
     if (q.length >= 2 && root && global.WSShared?.apiFetch) {
       try {
-        const url = `/api/workspace/search?root=${encodeURIComponent(root)}&q=${encodeURIComponent(q)}&limit=20&workspaceGen=${encodeURIComponent(b.getWorkspaceGen?.() ?? '')}`;
+        const brainSuffix = isBrainTree
+          ? `&scope=brain&conversationId=${encodeURIComponent(b.getConversationId?.() ?? '')}`
+          : '';
+        const url = `/api/workspace/search?root=${encodeURIComponent(root)}&q=${encodeURIComponent(q)}&limit=20&workspaceGen=${encodeURIComponent(b.getWorkspaceGen?.() ?? '')}${brainSuffix}`;
         const res = await global.WSShared.apiFetch(url);
         const data = await res.json();
         if (gen !== searchGen || activeTab !== 'quick') return;
@@ -428,6 +432,9 @@
         return;
       }
       params.set('root', root);
+      if (b.getTreeSource?.() === 'brain') {
+        params.set('treeScope', 'brain');
+      }
     } else {
       const src = activeScope === 'open' ? (b.getOpenTabs?.() || []) : (b.getProducedDocs?.() || []);
       const paths = src.map((f) => f?.path).filter(Boolean).slice(0, 100);

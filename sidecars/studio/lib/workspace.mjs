@@ -72,7 +72,14 @@ function sortEntries(a, b) {
   return NAME_COLLATOR.compare(a.name, b.name);
 }
 
-export function listDirectory(rootPath, dirPath, { showIgnored = false } = {}) {
+function isExcludedPath(rootReal, targetReal, excludeNames) {
+  if (!excludeNames?.size) return false;
+  const rel = relative(rootReal, targetReal);
+  if (!rel || rel.startsWith('..')) return false;
+  return rel.split(/[\\/]+/).some((seg) => excludeNames.has(seg));
+}
+
+export function listDirectory(rootPath, dirPath, { showIgnored = false, excludeNames = null } = {}) {
   let rootReal = rootPath;
   try {
     rootReal = realpathSync(rootPath);
@@ -80,6 +87,7 @@ export function listDirectory(rootPath, dirPath, { showIgnored = false } = {}) {
   const entries = readdirSync(dirPath, { withFileTypes: true });
   const items = [];
   for (const entry of entries) {
+    if (excludeNames?.has(entry.name)) continue;
     const ignored = isIgnoredName(entry.name);
     if (!showIgnored && ignored) continue;
 
@@ -91,7 +99,7 @@ export function listDirectory(rootPath, dirPath, { showIgnored = false } = {}) {
       const lst = lstatSync(fullPath);
       if (lst.isSymbolicLink()) {
         const realTarget = realpathSync(fullPath);
-        if (!isUnderRoot(realTarget, rootReal)) continue;
+        if (!isUnderRoot(realTarget, rootReal) || isExcludedPath(rootReal, realTarget, excludeNames)) continue;
         const st = statSync(realTarget);
         isDir = st.isDirectory();
         size = st.size;
@@ -150,7 +158,7 @@ export function fuzzyScore(textLower, queryLower) {
 export function searchWorkspace(
   rootPath,
   query,
-  { showIgnored = false, limit = 100, maxVisited = 8000 } = {}
+  { showIgnored = false, limit = 100, maxVisited = 8000, excludeNames = null } = {}
 ) {
   const q = String(query || '').trim().toLowerCase();
   const safeLimit = Math.max(0, Math.floor(Number(limit) || 0));
@@ -178,6 +186,7 @@ export function searchWorkspace(
     }
 
     for (const entry of entries) {
+      if (excludeNames?.has(entry.name)) continue;
       if (scanned >= maxVisited) {
         truncated = true;
         break;
@@ -196,7 +205,7 @@ export function searchWorkspace(
       if (isSym) {
         try {
           realTarget = realpathSync(fullPath);
-          if (!isUnderRoot(realTarget, rootReal)) continue;
+          if (!isUnderRoot(realTarget, rootReal) || isExcludedPath(rootReal, realTarget, excludeNames)) continue;
           const st = statSync(realTarget);
           isDir = st.isDirectory();
           size = st.size;

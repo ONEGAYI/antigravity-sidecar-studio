@@ -74,8 +74,11 @@
 
   const state = {
     mode: 'workbench',
+    treeSource: 'workspace',
     roots: [],
     activeRoot: '',
+    brainRoot: null,
+    brainRootSeq: 0,
     workspaceGen: 0,
     workspaceRegSeq: 0,
     lastRegisteredUrisKey: null,
@@ -550,17 +553,70 @@
     showToast,
   });
 
+  function syncModeTabUi() {
+    const mode = state.mode;
+    const isBrain = mode === 'workbench' && state.treeSource === 'brain';
+    const isWorkbench = mode === 'workbench' && !isBrain;
+    const isTrajectory = mode === 'trajectory';
+
+    const setTabState = (el, active) => {
+      if (!el) return;
+      el.classList.toggle('is-active', active);
+      el.setAttribute('aria-selected', String(active));
+    };
+    setTabState($('tabWorkbench'), isWorkbench);
+    setTabState($('tabBrain'), isBrain);
+    setTabState($('tabTrajectory'), isTrajectory);
+    global.WSPrismMotion?.syncContainer?.(document.querySelector('.ws-mode-tabs'));
+  }
+
+  function syncRootSelectorUi() {
+    const sel = $('rootSelector');
+    if (!sel) return;
+    sel.classList.toggle('is-hidden', state.treeSource === 'brain' || state.roots.length <= 1);
+  }
+
+  function getDisplayedRootPath() {
+    return state.treeSource === 'brain' ? (state.brainRoot?.path || '') : state.activeRoot;
+  }
+
+  function buildTreeScopeSuffix() {
+    if (state.treeSource !== 'brain') return '';
+    return `&scope=brain&conversationId=${encodeURIComponent(state.conversationId || '')}`;
+  }
+
+  async function refreshBrainRoot() {
+    const seq = ++state.brainRootSeq;
+    try {
+      const res = await getJson(
+        `/api/workspace/brain-root?conversationId=${encodeURIComponent(state.conversationId || '')}`
+      );
+      if (seq !== state.brainRootSeq) return state.brainRoot;
+      if (res?.exists && res.path) {
+        state.brainRoot = {
+          path: res.path,
+          uri: res.uri || '',
+          name: res.name || res.conversationId || res.path,
+          conversationId: res.conversationId || state.conversationId || '',
+          exists: true,
+        };
+      } else {
+        state.brainRoot = null;
+      }
+      return state.brainRoot;
+    } catch {
+      if (seq === state.brainRootSeq) state.brainRoot = null;
+      return null;
+    }
+  }
+
   function switchMode(mode) {
     const prevMode = state.mode;
     state.mode = mode;
     syncChromeCollapseUi();
-    $('tabWorkbench').classList.toggle('is-active', mode === 'workbench');
-    $('tabTrajectory').classList.toggle('is-active', mode === 'trajectory');
-    $('tabWorkbench').setAttribute('aria-selected', String(mode === 'workbench'));
-    $('tabTrajectory').setAttribute('aria-selected', String(mode === 'trajectory'));
+    syncModeTabUi();
     $('workbenchPane').classList.toggle('is-hidden', mode !== 'workbench');
     $('trajectoryPane').classList.toggle('is-hidden', mode !== 'trajectory');
-    global.WSPrismMotion?.syncContainer?.(document.querySelector('.ws-mode-tabs'));
     if (prevMode !== mode) {
       global.WSPrismMotion?.animatePaneSwitch?.(
         mode === 'trajectory' ? $('trajectoryPane') : $('workbenchPane'),
@@ -570,7 +626,43 @@
     trajectoryCtrl.setVisible(mode === 'trajectory');
   }
 
-  $('tabWorkbench').addEventListener('click', () => switchMode('workbench'));
+  async function switchTreeSource(nextSource, { expandTree = false } = {}) {
+    const target = nextSource === 'brain' ? 'brain' : 'workspace';
+    const sourceChanged = state.treeSource !== target;
+    state.treeSource = target;
+    switchMode('workbench');
+    if (expandTree && $('workbenchPane')?.classList.contains('is-tree-collapsed')) {
+      setTreeCollapsed(false);
+    }
+    syncRootSelectorUi();
+
+    if (target === 'brain') {
+      if (sourceChanged || !state.brainRoot?.path) {
+        state.expandedDirs.clear();
+        state.dirCache.clear();
+        state.watchRev = 0;
+        state.lastSearchItems = [];
+      }
+      await refreshBrainRoot();
+      await reloadExpandedDirs();
+      return;
+    }
+
+    if (sourceChanged) {
+      state.expandedDirs.clear();
+      state.dirCache.clear();
+      state.watchRev = 0;
+      state.lastSearchItems = [];
+      await reloadExpandedDirs();
+    }
+  }
+
+  $('tabWorkbench').addEventListener('click', () => {
+    void switchTreeSource('workspace');
+  });
+  $('tabBrain')?.addEventListener('click', () => {
+    void switchTreeSource('brain', { expandTree: true });
+  });
   $('tabTrajectory').addEventListener('click', () => switchMode('trajectory'));
 
   const narrowTreeMql = global.matchMedia?.('(max-width: 519px)');
@@ -711,7 +803,7 @@
     const branchEl = $('treeGitBranchBadge');
     if (branchEl) {
       const gs = state.gitStatus;
-      if (state.activeRoot && gs?.isGitRepo && gs.branch) {
+      if (state.treeSource !== 'brain' && state.activeRoot && gs?.isGitRepo && gs.branch) {
         const countLabel = gs.dirtyCount > 0 ? (gs.truncated ? `${gs.dirtyCount}+` : String(gs.dirtyCount)) : '';
         branchEl.textContent = countLabel ? `${gs.branch} · ${countLabel}` : gs.branch;
         branchEl.title = gs.dirtyCount > 0
@@ -782,11 +874,12 @@
   }
 
   async function fetchDir(dirPath) {
-    if (!state.activeRoot) return [];
+    const rootPath = getDisplayedRootPath();
+    if (!rootPath) return [];
     const data = await getJson(
-      `/api/workspace/tree?root=${encodeURIComponent(state.activeRoot)}&dir=${encodeURIComponent(
+      `/api/workspace/tree?root=${encodeURIComponent(rootPath)}&dir=${encodeURIComponent(
         dirPath
-      )}&showIgnored=${state.showIgnored ? '1' : '0'}`
+      )}&showIgnored=${state.showIgnored ? '1' : '0'}${buildTreeScopeSuffix()}`
     );
     const items = data.items || [];
     state.dirCache.set(dirPath, items);
@@ -898,25 +991,34 @@
   async function renderTree() {
     const container = $('treeContainer');
     container.innerHTML = '';
+    const isBrain = state.treeSource === 'brain';
+    const rootPath = getDisplayedRootPath();
 
-    if (!state.activeRoot) {
-      $('treeRootMetaText').textContent = t('tree.noWorkspace');
+    if (!rootPath) {
+      $('treeRootMetaText').textContent = t(isBrain ? 'tree.noBrain' : 'tree.noWorkspace');
+      $('treeRootMeta').removeAttribute('title');
       $('treeGitBranchBadge')?.classList.add('is-hidden');
       container.innerHTML =
-        `<div class="ws-tree-empty">${escapeHtml(t('tree.noWorkspaceHelp'))}</div>`;
+        `<div class="ws-tree-empty">${escapeHtml(t(isBrain ? 'tree.noBrainHelp' : 'tree.noWorkspaceHelp'))}</div>`;
       return;
     }
 
-    const rootObj = state.roots.find((r) => r.path === state.activeRoot);
-    $('treeRootMetaText').textContent = t('tree.root', { name: rootObj?.name || state.activeRoot });
-    $('treeRootMeta').title = state.activeRoot;
+    if (isBrain) {
+      $('treeRootMetaText').textContent = t('tree.brainRoot', { name: state.brainRoot?.name || rootPath });
+      $('treeRootMeta').title = rootPath;
+      $('treeGitBranchBadge')?.classList.add('is-hidden');
+    } else {
+      const rootObj = state.roots.find((r) => r.path === rootPath);
+      $('treeRootMetaText').textContent = t('tree.root', { name: rootObj?.name || rootPath });
+      $('treeRootMeta').title = rootPath;
+    }
 
     if (state.searchQuery) {
       try {
         const res = await getJson(
-          `/api/workspace/search?root=${encodeURIComponent(state.activeRoot)}&q=${encodeURIComponent(
+          `/api/workspace/search?root=${encodeURIComponent(rootPath)}&q=${encodeURIComponent(
             state.searchQuery
-          )}&showIgnored=${state.showIgnored ? '1' : '0'}`
+          )}&showIgnored=${state.showIgnored ? '1' : '0'}${buildTreeScopeSuffix()}`
         );
         const items = res.items || [];
         state.lastSearchItems = items;
@@ -940,16 +1042,18 @@
     }
 
     state.lastSearchItems = [];
-    if (!state.dirCache.has(state.activeRoot)) {
-      await fetchDir(state.activeRoot);
+    if (!state.dirCache.has(rootPath)) {
+      await fetchDir(rootPath);
     }
-    const rootItems = state.dirCache.get(state.activeRoot) || [];
+    const rootItems = state.dirCache.get(rootPath) || [];
     if (!rootItems.length) {
       container.innerHTML = `<div class="ws-tree-empty">${escapeHtml(t('tree.empty'))}</div>`;
       return;
     }
-    renderDirNodes(container, state.activeRoot, 0);
-    renderWelcomeRecents(rootItems);
+    renderDirNodes(container, rootPath, 0);
+    if (!isBrain) {
+      renderWelcomeRecents(rootItems);
+    }
   }
 
   function renderWelcomeRecents(rootItems) {
@@ -976,12 +1080,13 @@
   }
 
   async function reloadExpandedDirs() {
-    if (!state.activeRoot) {
+    const rootPath = getDisplayedRootPath();
+    if (!rootPath) {
       await renderTree();
       void refreshGitStatus('');
       return;
     }
-    const dirs = [state.activeRoot, ...Array.from(state.expandedDirs)];
+    const dirs = [rootPath, ...Array.from(state.expandedDirs)];
     state.dirCache.clear();
     for (const d of dirs) {
       try {
@@ -991,7 +1096,11 @@
       }
     }
     await renderTree();
-    void refreshGitStatus(state.activeRoot);
+    if (state.treeSource === 'brain') {
+      void refreshGitStatus('');
+    } else {
+      void refreshGitStatus(rootPath);
+    }
   }
 
   let searchDebounce = null;
@@ -1012,9 +1121,10 @@
     $('toggleIgnoredBtn').classList.toggle('is-active', state.showIgnored);
     reloadExpandedDirs();
   });
-  $('refreshTreeBtn').addEventListener('click', () => {
+  $('refreshTreeBtn').addEventListener('click', async () => {
     global.WSPrismMotion?.triggerRefreshSpin?.($('refreshTreeBtn'));
-    reloadExpandedDirs();
+    if (state.treeSource === 'brain') await refreshBrainRoot();
+    await reloadExpandedDirs();
   });
 
   // ---------- Context Menu & File Actions ----------
@@ -1824,19 +1934,43 @@
     if (appearanceBeforeHydration) treeTouchedBeforeHydration = true;
     setTreeCollapsed(false);
 
-    const matchedRoot = findContainingRoot(file.path);
-    if (!matchedRoot) {
-      showToast(t('tree.fileOutside'));
-      return;
-    }
-
-    if (pathKey(matchedRoot.path) !== pathKey(state.activeRoot)) {
-      state.activeRoot = matchedRoot.path;
-      const sel = $('rootSelector');
-      if (sel) sel.value = matchedRoot.path;
-      state.expandedDirs.clear();
-      state.dirCache.clear();
-      state.watchRev = 0;
+    let matchedRoot = findContainingRoot(file.path);
+    if (matchedRoot) {
+      if (state.treeSource !== 'workspace') {
+        state.treeSource = 'workspace';
+        syncModeTabUi();
+        syncRootSelectorUi();
+        state.expandedDirs.clear();
+        state.dirCache.clear();
+        state.watchRev = 0;
+        state.lastSearchItems = [];
+      }
+      if (pathKey(matchedRoot.path) !== pathKey(state.activeRoot)) {
+        state.activeRoot = matchedRoot.path;
+        const sel = $('rootSelector');
+        if (sel) sel.value = matchedRoot.path;
+        state.expandedDirs.clear();
+        state.dirCache.clear();
+        state.watchRev = 0;
+      }
+    } else {
+      const brain = state.brainRoot?.path ? state.brainRoot : await refreshBrainRoot();
+      const brainKey = stripTrailingSlashes(pathKey(brain?.path));
+      if (brainKey && (targetKey === brainKey || targetKey.startsWith(`${brainKey}/`))) {
+        matchedRoot = brain;
+        if (state.treeSource !== 'brain') {
+          state.treeSource = 'brain';
+          syncModeTabUi();
+          syncRootSelectorUi();
+          state.expandedDirs.clear();
+          state.dirCache.clear();
+          state.watchRev = 0;
+          state.lastSearchItems = [];
+        }
+      } else {
+        showToast(t('tree.fileOutside'));
+        return;
+      }
     }
 
     if (state.searchQuery) {
@@ -1859,7 +1993,7 @@
     // 逐级展开目标文件所在的所有父目录；遇到被忽略目录隐藏时自动放开一次重试
     let retriedWithIgnored = false;
     while (true) {
-      let currentDir = state.activeRoot;
+      let currentDir = matchedRoot.path;
       if (!state.dirCache.has(currentDir)) {
         await fetchDir(currentDir);
       }
@@ -2957,10 +3091,11 @@
   }
 
   async function pollWatchState() {
-    if (!state.activeRoot) return;
+    const rootPath = getDisplayedRootPath();
+    if (!rootPath) return;
     try {
       const data = await getJson(
-        `/api/workspace/watch-state?root=${encodeURIComponent(state.activeRoot)}`
+        `/api/workspace/watch-state?root=${encodeURIComponent(rootPath)}${buildTreeScopeSuffix()}`
       );
       if (data?.success && Number.isFinite(data.rev)) {
         if (state.watchRev && data.rev !== state.watchRev) {
@@ -3013,17 +3148,21 @@
         opt.textContent = r.name;
         sel.appendChild(opt);
       }
-      sel.classList.toggle('is-hidden', state.roots.length <= 1);
+      syncRootSelectorUi();
 
       if (!state.roots.some((r) => r.path === state.activeRoot)) {
         state.activeRoot = state.roots[0]?.path || '';
-        state.expandedDirs.clear();
-        state.dirCache.clear();
-        state.watchRev = 0;
+        if (state.treeSource === 'workspace') {
+          state.expandedDirs.clear();
+          state.dirCache.clear();
+          state.watchRev = 0;
+        }
       }
       if (state.activeRoot) sel.value = state.activeRoot;
 
-      await reloadExpandedDirs();
+      if (state.treeSource === 'workspace') {
+        await reloadExpandedDirs();
+      }
       await pollProducedDocs();
     } catch (err) {
       if (regSeq === state.workspaceRegSeq) {
@@ -3044,6 +3183,7 @@
   $('globalRefreshBtn').addEventListener('click', async () => {
     global.WSPrismMotion?.triggerRefreshSpin?.($('globalRefreshBtn'));
     if (await reloadIfBackendOrVendorUpdated()) return;
+    if (state.treeSource === 'brain') await refreshBrainRoot();
     await reloadExpandedDirs();
     await pollProducedDocs();
     if (state.activeFile) await openFilePreview(state.activeFile, { preserveState: true });
@@ -3240,7 +3380,14 @@
       safeExt && safeCat && safeExt.slice(1) !== safeCat
         ? `${safeExt} (${safeCat})`
         : safeExt || safeCat || t('common.none');
-    const viewText = t('feedback.currentView', { mode: state.mode === 'trajectory' ? t('nav.trajectory') : t('nav.workbench'), format: safeExtCategory });
+    const viewText = t('feedback.currentView', {
+      mode: state.mode === 'trajectory'
+        ? t('nav.trajectory')
+        : state.treeSource === 'brain'
+          ? t('nav.brain')
+          : t('nav.workbench'),
+      format: safeExtCategory,
+    });
 
     const rootsCount = Array.isArray(health?.roots) ? health.roots.length : state.roots.length;
     const hostLocked = typeof health?.hostLockedRoots === 'boolean' ? health.hostLockedRoots : false;
@@ -3783,7 +3930,7 @@
 
   // ---------- Bootstrap ----------
   global.WSStudioBridge = {
-    getState: () => state, openFile: openFilePreview, openQuoteModal, stageComment, switchMode,
+    getState: () => state, openFile: openFilePreview, openQuoteModal, stageComment, switchMode, switchTreeSource,
     reloadActiveFile: () => state.activeFile && openFilePreview({ ...state.activeFile, version: '' }, { skipDirtyCheck: true, preserveState: true }),
     saveActiveFile: opts => state.activeController?.flushSave?.(opts),
     focusTrajectoryStep(stepIndex, returnCtx) {
@@ -3793,7 +3940,8 @@
     },
     setAppearance, toggleTree, toggleChrome: () => $('toggleChromeBtn').click(), openUpdateModal, showToast,
     getActiveController: () => state.activeController, getWorkspaceGen: () => state.workspaceGen,
-    getConversationId: () => state.conversationId, getActiveRoot: () => state.activeRoot,
+    getConversationId: () => state.conversationId, getActiveRoot: () => getDisplayedRootPath(),
+    getTreeSource: () => state.treeSource,
     getOpenTabs: () => [...state.openTabs], getProducedDocs: () => [...state.producedDocs], confirmAction: confirmPreviewAction,
   };
   (async function bootstrap() {

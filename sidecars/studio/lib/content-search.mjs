@@ -15,11 +15,18 @@ const WORKSPACE_ACCESS = {
   allowBrainSystemGenerated: false,
   allowExternalPreview: false,
 };
+const BRAIN_ACCESS = {
+  mustExist: false,
+  allowBrain: true,
+  allowCrossConvBrain: false,
+  allowBrainSystemGenerated: false,
+  allowExternalPreview: false,
+};
 const READ_FLAGS = process.platform === 'win32'
   ? constants.O_RDONLY
   : constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 
-async function* walkWorkspace(root, showIgnored, signal) {
+async function* walkWorkspace(root, showIgnored, signal, excludeNames = null) {
   const pending = [root];
   const visited = new Set();
   while (pending.length && !signal?.aborted) {
@@ -28,11 +35,14 @@ async function* walkWorkspace(root, showIgnored, signal) {
     try {
       const canonical = await realpath(dir);
       if (!isUnderRoot(canonical, root) || visited.has(normalizeCase(canonical))) continue;
-      if (!showIgnored && path.relative(root, canonical).split(path.sep).some(isIgnoredName)) continue;
+      const relSegs = path.relative(root, canonical).split(path.sep);
+      if (excludeNames && relSegs.some((seg) => excludeNames.has(seg))) continue;
+      if (!showIgnored && relSegs.some(isIgnoredName)) continue;
       visited.add(normalizeCase(canonical));
       entries = await readdir(canonical, { withFileTypes: true });
       for (const entry of entries) {
         if (signal?.aborted) return;
+        if (excludeNames?.has(entry.name)) continue;
         if (!showIgnored && isIgnoredName(entry.name)) continue;
         const file = path.join(canonical, entry.name);
         if (entry.isDirectory()) {
@@ -42,7 +52,9 @@ async function* walkWorkspace(root, showIgnored, signal) {
         } else if (entry.isSymbolicLink()) {
           const target = await realpath(file).catch(() => '');
           if (!target || !isUnderRoot(target, root)) continue;
-          if (!showIgnored && path.relative(root, target).split(path.sep).some(isIgnoredName)) continue;
+          const targetSegs = path.relative(root, target).split(path.sep);
+          if (excludeNames && targetSegs.some((seg) => excludeNames.has(seg))) continue;
+          if (!showIgnored && targetSegs.some(isIgnoredName)) continue;
           const info = await stat(target).catch(() => null);
           if (info?.isDirectory()) pending.push(file);
           else if (info?.isFile()) yield file;
@@ -115,13 +127,13 @@ function boundedInteger(value, fallback, min) {
 
 export async function searchWorkspaceContent({
   roots = [], rootPath = '', query, scope = 'workspace', candidatePaths = [], showIgnored = false,
-  limit = 80, maxFiles = 600, maxFileBytes = 512 * 1024, security, signal,
+  limit = 80, maxFiles = 600, maxFileBytes = 512 * 1024, excludeNames = null, security, signal,
 } = {}) {
   const started = Date.now();
   if (typeof query !== 'string' || !query.trim() || query.length > 200) {
     throw makeHttpError(400, 'Search query must contain between 1 and 200 characters');
   }
-  if (scope !== 'workspace' && scope !== 'open' && scope !== 'produced') {
+  if (scope !== 'workspace' && scope !== 'brain' && scope !== 'open' && scope !== 'produced') {
     throw makeHttpError(400, 'Invalid search scope');
   }
   if (!Array.isArray(candidatePaths) || candidatePaths.slice(0, CANDIDATE_LIMIT).some((file) => typeof file !== 'string')) {
@@ -132,17 +144,17 @@ export async function searchWorkspaceContent({
   limit = boundedInteger(limit, 80, 1);
   maxFiles = boundedInteger(maxFiles, 600, 0);
   maxFileBytes = boundedInteger(maxFileBytes, 512 * 1024, 0);
-  const workspace = scope === 'workspace';
-  const root = workspace ? security.assertAllowedRoot(rootPath) : '';
-  const candidates = workspace ? walkWorkspace(root, showIgnored, signal) : candidatePaths.slice(0, CANDIDATE_LIMIT);
-  const access = workspace ? WORKSPACE_ACCESS : { mustExist: false, allowExternalPreview: true };
+  const treeWalk = scope === 'workspace' || scope === 'brain';
+  const root = treeWalk ? security.assertAllowedRoot(rootPath) : '';
+  const candidates = treeWalk ? walkWorkspace(root, showIgnored, signal, excludeNames) : candidatePaths.slice(0, CANDIDATE_LIMIT);
+  const access = scope === 'brain' ? BRAIN_ACCESS : treeWalk ? WORKSPACE_ACCESS : { mustExist: false, allowExternalPreview: true };
   const needle = query.toLowerCase();
   const matches = [];
   const seen = new Set();
   let visitedFiles = 0;
   let scannedFiles = 0;
   let skippedFiles = 0;
-  let truncated = !workspace && candidatePaths.length > CANDIDATE_LIMIT;
+  let truncated = !treeWalk && candidatePaths.length > CANDIDATE_LIMIT;
   for await (const candidate of candidates) {
     if (++visitedFiles % 20 === 0) await setImmediate();
     if (signal?.aborted) break;
@@ -152,7 +164,7 @@ export async function searchWorkspaceContent({
     } catch {
       continue;
     }
-    if (workspace && !isUnderRoot(file, root)) continue;
+    if (treeWalk && !isUnderRoot(file, root)) continue;
     const name = path.basename(file);
     const ext = path.extname(name).toLowerCase();
     const category = classifyFile(name);
