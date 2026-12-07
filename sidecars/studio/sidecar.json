@@ -14,16 +14,7 @@
       {
         "title": "Sidecar Studio",
         "path": "/",
-        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
-        "file_extensions": [
-          ".docx",
-          ".xlsx",
-          ".xls",
-          ".csv",
-          ".pptx",
-          ".pdf",
-          ".md"
-        ]
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE"
       }
     ]
   }

@@ -976,7 +976,11 @@
   }
 
   async function reloadExpandedDirs() {
-    if (!state.activeRoot) return;
+    if (!state.activeRoot) {
+      await renderTree();
+      void refreshGitStatus('');
+      return;
+    }
     const dirs = [state.activeRoot, ...Array.from(state.expandedDirs)];
     state.dirCache.clear();
     for (const d of dirs) {
@@ -1088,11 +1092,21 @@
     return false;
   }
 
+  function pathToFileUri(filePath) {
+    const raw = String(filePath || '').trim();
+    if (!raw) return '';
+    if (/^file:\/\//i.test(raw)) return raw;
+    const slash = raw.replace(/\\/g, '/');
+    const prefix = slash.startsWith('/') ? 'file://' : 'file:///';
+    return prefix + encodeURI(slash).replace(/#/g, '%23').replace(/\?/g, '%3F');
+  }
+
   function openInNativeTab(file) {
-    if (!file?.uri) return;
+    const targetUri = file?.uri || pathToFileUri(file?.path);
+    if (!targetUri) return;
     if (global.sidecar?.ui?.toggleAuxPane) {
-      global.sidecar.ui.toggleAuxPane({ tabType: 'fileView', uri: file.uri });
-      showToast(t('preview.nativeRequested', { name: file.name }));
+      global.sidecar.ui.toggleAuxPane({ tabType: 'fileView', uri: targetUri });
+      showToast(t('preview.nativeRequested', { name: file?.name || file?.path || '' }));
     } else {
       showToast(t('preview.nativeUnavailable'));
     }
@@ -3837,14 +3851,19 @@
       global.sidecar.onWorkspaceChange((uris) => {
         applyWorkspaceUris(uris);
       });
-      const initialUris = await global.sidecar.getWorkspaceUris();
-      if (initialUris?.length) {
-        await applyWorkspaceUris(initialUris);
-      } else {
-        await pollProducedDocs();
-      }
+      let syncTimer = null;
+      const initialUris = await Promise.race([
+        Promise.resolve()
+          .then(() => global.sidecar.getWorkspaceUris())
+          .catch(() => []),
+        new Promise((resolveTimeout) => {
+          syncTimer = setTimeout(() => resolveTimeout(null), 1000);
+        }),
+      ]);
+      if (syncTimer) clearTimeout(syncTimer);
+      await applyWorkspaceUris(Array.isArray(initialUris) ? initialUris : []);
     } else {
-      await pollProducedDocs();
+      await applyWorkspaceUris([]);
     }
 
     if (initialFileParam) {
