@@ -4,6 +4,8 @@
   const t = (key, params, fallback = key) => global.WSI18n?.t(key, params) ?? fallback;
 
   const { apiFetch, createHttpError, escapeHtml, resolveMarkdownAssetUrl, rewriteSrcsetAttribute, sanitizeInlineStyle } = global.WSShared;
+  const codeScrollbarSelector = '.ws-md-code-scrollbar';
+  const markdownControlSelector = `a, input, button, ${codeScrollbarSelector}`;
 
   function lexMarkdownBlocks(source) {
     const marked = global.WSMarkdownMath?.getMarkdownEngine?.(global.marked) || global.marked;
@@ -223,12 +225,17 @@
     let disposeOutline;
     let disposeFontControls = null;
     let flushActiveLiveBlock = null;
+    const codeScrollbars = global.WSMarkdownCodeScrollbar?.createController?.();
+    const refreshCodeScrollbars = () => codeScrollbars?.refresh();
+    const disposeCodeScrollbars = (root) => codeScrollbars?.dispose(root);
+    const mountCodeScrollbars = (root, snapshot) => codeScrollbars?.mount(root, snapshot);
 
     const textDestroy = () => {
       destroyed = true;
       disposeOutline?.();
       disposeFontControls?.();
       disposeLiveView?.();
+      disposeCodeScrollbars();
       if (autoSaveTimer) clearTimeout(autoSaveTimer);
       if (splitPreviewTimer) clearTimeout(splitPreviewTimer);
       if (justSavedTimer) clearTimeout(justSavedTimer);
@@ -551,6 +558,8 @@
       article.classList.toggle('is-editable', canEdit);
       const { blocks } = parseMarkdownBlocks(text);
       const openLive = (options) => {
+        disposeOutline?.();
+        disposeOutline = null;
         mdMode = 'live';
         syncToolbarActiveState();
         renderLiveMarkdownView(options);
@@ -576,7 +585,7 @@
       if (canEdit) {
         article.title = t('text.editParagraph');
         article.addEventListener('dblclick', (e) => {
-          if (e.target.closest?.('a, input, button')) return;
+          if (e.target.closest?.(markdownControlSelector)) return;
           const blockEl = e.target.closest?.('.ws-md-rendered-block');
           if (blockEl?.parentElement === article) {
             openLive({ focusBlockIndex: Number(blockEl.dataset.blockIndex) });
@@ -584,6 +593,7 @@
         });
       }
       stageEl.replaceChildren(article);
+      mountCodeScrollbars(article);
       stageEl.scrollTop = scrollTop;
       disposeOutline = global.WSMdOutline?.mount(toolbarEl, article);
     }
@@ -591,6 +601,7 @@
     function renderLiveMarkdownView({ focusBlockIndex = -1, focusOffset = -1, insertAtOffset = -1, caretPos = 'end' } = {}) {
       const scrollTop = stageEl.scrollTop;
       disposeLiveView?.();
+      disposeCodeScrollbars();
       const doc = parseMarkdownBlocks(text);
       const article = document.createElement('article');
       article.className = 'ws-md-body ws-md-live';
@@ -709,7 +720,7 @@
         }
 
         renderedEl.addEventListener('click', (e) => {
-          if (e.target.closest?.('a, input, button') || global.getSelection()?.toString().trim()) return;
+          if (e.target.closest?.(markdownControlSelector) || global.getSelection()?.toString().trim()) return;
           activateBlockEdit(index);
         });
         renderedEl.addEventListener('keydown', (e) => {
@@ -719,7 +730,9 @@
           }
         });
         blockEl.classList.remove('is-editing');
+        if (blockEl.isConnected) disposeCodeScrollbars(blockEl);
         blockEl.replaceChildren(renderedEl);
+        if (blockEl.isConnected) mountCodeScrollbars(renderedEl);
       }
 
       function activateBlockEdit(index, caretPos = 'end') {
@@ -846,6 +859,7 @@
         });
 
         blockEl.classList.add('is-editing');
+        disposeCodeScrollbars(blockEl);
         blockEl.replaceChildren(bar, ta);
         resizeBlockEditor(ta);
         ta.focus({ preventScroll: true });
@@ -871,10 +885,11 @@
       const commitOutsidePointer = (e) => {
         if (!activeEdit || activeEdit.composing || activeEdit.blockEl.contains(e.target)) return;
         // Leave other blocks and controls mounted until they receive their click.
-        if (!e.target.closest?.('.ws-md-live-block, .ws-md-live-add')) commitActiveBlock();
+        if (!e.target.closest?.(`.ws-md-live-block, .ws-md-live-add, ${codeScrollbarSelector}`)) commitActiveBlock();
       };
       stageEl.addEventListener('pointerdown', commitOutsidePointer);
       article.addEventListener('click', (e) => {
+        if (e.target.closest?.(codeScrollbarSelector)) return;
         if (activeEdit && !e.composedPath().includes(activeEdit.blockEl) && !global.getSelection()?.toString().trim()) {
           commitActiveBlock();
         }
@@ -895,6 +910,7 @@
         disposeLiveView = null;
       };
       stageEl.replaceChildren(article);
+      mountCodeScrollbars(article);
       stageEl.scrollTop = scrollTop;
       if (doc.blocks[focusBlockIndex]) activateBlockEdit(focusBlockIndex, caretPos);
     }
@@ -937,7 +953,12 @@
         if (splitMarkdown && previewArticle) {
           if (splitPreviewTimer) clearTimeout(splitPreviewTimer);
           splitPreviewTimer = setTimeout(() => {
-            if (!destroyed && previewArticle) renderMarkdownInto(previewArticle);
+            splitPreviewTimer = null;
+            if (destroyed) return;
+            const snapshot = codeScrollbars?.snapshot() || [];
+            disposeCodeScrollbars();
+            renderMarkdownInto(previewArticle);
+            mountCodeScrollbars(previewArticle, snapshot);
           }, 60);
         }
       };
@@ -957,6 +978,7 @@
       });
 
       stageEl.appendChild(shell);
+      if (previewArticle) mountCodeScrollbars(previewArticle);
       if (autoFocus) ta.focus();
     };
 
@@ -983,6 +1005,12 @@
     function renderActiveView(autoFocus = false) {
       disposeOutline?.();
       disposeOutline = null;
+      disposeLiveView?.();
+      disposeCodeScrollbars();
+      if (splitPreviewTimer) {
+        clearTimeout(splitPreviewTimer);
+        splitPreviewTimer = null;
+      }
       if (isMarkdown) {
         if (mdMode === 'live' && canEdit) {
           renderLiveMarkdownView();
@@ -1027,7 +1055,6 @@
         btn.addEventListener('click', () => {
           if (mdMode === m.key) return;
           flushActiveLiveBlock?.({ relex: false });
-          disposeLiveView?.();
           mdMode = m.key;
           syncToolbarActiveState();
           try {
@@ -1114,6 +1141,7 @@
       disposeFontControls = global.WSCompactChrome.mountFontControls(right, () => {
         const editor = stageEl.querySelector('.ws-md-block-editor');
         if (editor) resizeBlockEditor(editor);
+        refreshCodeScrollbars();
       });
     }
 
